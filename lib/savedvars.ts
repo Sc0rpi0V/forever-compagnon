@@ -1,0 +1,144 @@
+import fs from "node:fs";
+import path from "node:path";
+import { list, parseSavedVariables, type LuaTable, type LuaValue } from "./lua";
+
+// Données exportées par l'addon ForeverCompagnon (écrites par WoW à la déconnexion ou après /reload)
+export type AddonProf = { name: string; rank: number; max: number; bonus?: number; line?: number };
+export type AddonRecipe = { id: number; name: string; diff: number; n: number; item?: number };
+export type AddonChar = {
+  key: string; name: string; realm: string; faction?: string; class?: string; race?: string;
+  level: number; xp?: number; xpMax?: number; rested?: number; money?: number;
+  zone?: string; subzone?: string; mapId?: number; x?: number; y?: number; guild?: string;
+  professions: AddonProf[]; skills: AddonProf[];
+  gear: Record<number, number>;           // emplacement d'inventaire -> id d'objet
+  bags: Record<number, number>; bank: Record<number, number>; bagFree?: number; bagSlots?: number;
+  bankUpdated?: number;
+  quests: { id: number; title: string; level: number; done: boolean }[];
+  reps: { id: number; name: string; reaction: number; value: number; min: number; max: number }[];
+  recipes: Record<string, { t: number; skill: number; max: number; list: AddonRecipe[] }>;
+  history: { t: number; lvl: number; xp: number; xpMax: number; money: number; p: Record<string, number> }[];
+  played?: number; playedAt?: number;
+  updated: number;     // secondes (horloge du jeu)
+  fileMtime: number;   // ms : date d'écriture du fichier par WoW
+  source: "addon" | "naowh";
+};
+
+const n = (v: LuaValue | undefined) => (typeof v === "number" ? v : 0);
+const s = (v: LuaValue | undefined) => (typeof v === "string" ? v : "");
+const counts = (t: LuaValue | undefined) => {
+  const out: Record<number, number> = {};
+  if (t && typeof t === "object") for (const [k, v] of Object.entries(t)) if (typeof v === "number") out[+k] = v;
+  return out;
+};
+
+function accountDirs(wowDir: string) {
+  const base = path.join(wowDir, "WTF", "Account");
+  try {
+    return fs.readdirSync(base).filter((d) => d !== "SavedVariables").map((d) => path.join(base, d, "SavedVariables"));
+  } catch {
+    return [];
+  }
+}
+
+function readLua(file: string) {
+  const src = fs.readFileSync(file, "utf8");
+  return { vars: parseSavedVariables(src), mtime: fs.statSync(file).mtimeMs };
+}
+
+const sameName = (a: string, b: string) => a.toLowerCase().replace(/[\s-]/g, "") === b.toLowerCase().replace(/[\s-]/g, "");
+
+export function savedVarsFiles(wowDir: string) {
+  return accountDirs(wowDir).flatMap((d) => ["ForeverCompagnon.lua", "NaowhForever.lua"].map((f) => path.join(d, f))).filter((f) => fs.existsSync(f));
+}
+
+export function readAddonChar(wowDir: string, name: string): { char: AddonChar | null; installed: boolean; error: string | null } {
+  let best: AddonChar | null = null;
+  let error: string | null = null;
+  const installed = fs.existsSync(path.join(wowDir, "Interface", "AddOns", "ForeverCompagnon", "ForeverCompagnon.toc"));
+  for (const dir of accountDirs(wowDir)) {
+    const file = path.join(dir, "ForeverCompagnon.lua");
+    if (!fs.existsSync(file)) continue;
+    try {
+      const { vars, mtime } = readLua(file);
+      const db = vars.ForeverCompagnonDB as LuaTable | undefined;
+      for (const [key, raw] of Object.entries((db?.chars as LuaTable) || {})) {
+        const c = raw as LuaTable;
+        if (!sameName(s(c.name), name)) continue;
+        const gear: Record<number, number> = {};
+        for (const [slot, g] of Object.entries((c.gear as LuaTable) || {})) gear[+slot] = n((g as LuaTable).id);
+        const recipes: AddonChar["recipes"] = {};
+        for (const [prof, r] of Object.entries((c.recipes as LuaTable) || {})) {
+          const rt = r as LuaTable;
+          recipes[prof] = { t: n(rt.t), skill: n(rt.skill), max: n(rt.max), list: list<LuaTable>(rt.list).map((x) => ({ id: n(x.id), name: s(x.name), diff: n(x.diff), n: n(x.n), item: n(x.item) || undefined })) };
+        }
+        const ch: AddonChar = {
+          key, name: s(c.name), realm: s(c.realm), faction: s(c.faction), class: s(c.class), race: s(c.race),
+          level: n(c.level), xp: n(c.xp), xpMax: n(c.xpMax), rested: n(c.rested), money: n(c.money),
+          zone: s(c.zone), subzone: s(c.subzone), mapId: n(c.mapId), x: n(c.x), y: n(c.y), guild: s(c.guild),
+          professions: list<LuaTable>(c.professions).map((p) => ({ name: s(p.name), rank: n(p.rank), max: n(p.max), bonus: n(p.bonus), line: n(p.line) })),
+          skills: list<LuaTable>(c.skills).map((p) => ({ name: s(p.name), rank: n(p.rank), max: n(p.max) })),
+          gear, bags: counts(c.bags), bank: counts(c.bank), bagFree: n(c.bagFree), bagSlots: n(c.bagSlots), bankUpdated: n(c.bankUpdated) || undefined,
+          quests: list<LuaTable>(c.quests).map((q) => ({ id: n(q.id), title: s(q.title), level: n(q.level), done: q.done === true })),
+          reps: list<LuaTable>(c.reps).map((r) => ({ id: n(r.id), name: s(r.name), reaction: n(r.reaction), value: n(r.value), min: n(r.min), max: n(r.max) })),
+          recipes,
+          history: list<LuaTable>(c.history).map((h) => ({ t: n(h.t), lvl: n(h.lvl), xp: n(h.xp), xpMax: n(h.xpMax), money: n(h.money), p: Object.fromEntries(Object.entries((h.p as LuaTable) || {}).map(([k, v]) => [k, n(v)])) })),
+          played: n(c.played) || undefined, playedAt: n(c.playedAt) || undefined,
+          updated: n(c.updated), fileMtime: mtime, source: "addon",
+        };
+        if (!best || ch.updated > best.updated) best = ch;
+      }
+    } catch (e) {
+      error = `ForeverCompagnon.lua : ${e instanceof Error ? e.message : e}`;
+    }
+  }
+  if (best) return { char: best, installed, error };
+
+  // Repli tant que l'addon n'a rien écrit : NaowhForever garde niveau et or de chaque perso
+  for (const dir of accountDirs(wowDir)) {
+    const file = path.join(dir, "NaowhForever.lua");
+    if (!fs.existsSync(file)) continue;
+    try {
+      const { vars, mtime } = readLua(file);
+      const alts = ((vars.NaowhForeverDB as LuaTable)?.alts ?? findKey(vars, "alts")) as LuaTable | undefined;
+      for (const [realm, chars] of Object.entries(alts || {})) {
+        for (const [cname, raw] of Object.entries((chars as LuaTable) || {})) {
+          if (!sameName(cname, name)) continue;
+          const c = raw as LuaTable;
+          const ch: AddonChar = {
+            key: `${realm}|${cname}`, name: cname, realm: realm.replace(/-(Alliance|Horde)$/, ""), class: s(c.class),
+            level: n(c.level), money: n(c.money), professions: [], skills: [], gear: {}, bags: {}, bank: {}, quests: [], reps: [],
+            recipes: {}, history: [], updated: Math.floor(mtime / 1000), fileMtime: mtime, source: "naowh",
+          };
+          if (!best || ch.level > best.level) best = ch;
+        }
+      }
+    } catch (e) {
+      error = `NaowhForever.lua : ${e instanceof Error ? e.message : e}`;
+    }
+  }
+  return { char: best, installed, error };
+}
+
+function findKey(v: LuaValue | Record<string, LuaValue>, key: string, depth = 0): LuaValue | undefined {
+  if (!v || typeof v !== "object" || depth > 3) return undefined;
+  for (const [k, x] of Object.entries(v)) {
+    if (k === key) return x;
+    const r = findKey(x, key, depth + 1);
+    if (r) return r;
+  }
+  return undefined;
+}
+
+// Copie l'addon fourni avec l'app dans Interface/AddOns (si la version diffère)
+export function installAddon(srcDir: string, wowDir: string): { ok: boolean; message: string } {
+  const target = path.join(wowDir, "Interface", "AddOns", "ForeverCompagnon");
+  if (!fs.existsSync(path.join(wowDir, "Interface", "AddOns"))) return { ok: false, message: `Dossier AddOns introuvable dans ${wowDir}` };
+  const src = path.join(srcDir, "ForeverCompagnon");
+  if (!fs.existsSync(src)) return { ok: false, message: "Addon absent de l'app" };
+  const same = ["ForeverCompagnon.toc", "ForeverCompagnon.lua"].every((f) => {
+    try { return fs.readFileSync(path.join(src, f), "utf8") === fs.readFileSync(path.join(target, f), "utf8"); } catch { return false; }
+  });
+  if (same) return { ok: true, message: "Addon déjà à jour" };
+  fs.cpSync(src, target, { recursive: true });
+  return { ok: true, message: "Addon installé : /reload en jeu pour l'activer" };
+}

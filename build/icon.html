@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Source de l'icône de l'app (rendue en PNG 1024x1024 par scripts/make-icon.cjs) -->
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;width:1024px;height:1024px;background:transparent}svg{display:block}</style></head>
+<body>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23262c"/><stop offset="1" stop-color="#0d0e10"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3cf7e"/><stop offset="1" stop-color="#b9832f"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.5"><stop offset="0" stop-color="#d9a94e" stop-opacity="0.35"/><stop offset="1" stop-color="#d9a94e" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#glow)"/>
+  <rect x="104" y="104" width="816" height="816" rx="186" fill="none" stroke="#3a3f46" stroke-width="8"/>
+  <!-- Arc de chasseur + flèche montante (progression) -->
+  <path d="M352 260 C 230 400, 230 624, 352 764" fill="none" stroke="url(#gold)" stroke-width="44" stroke-linecap="round"/>
+  <line x1="352" y1="260" x2="352" y2="764" stroke="#ece8df" stroke-width="10" opacity="0.8"/>
+  <line x1="300" y1="700" x2="700" y2="300" stroke="url(#gold)" stroke-width="34" stroke-linecap="round"/>
+  <path d="M640 260 L760 240 L740 360 Z" fill="url(#gold)"/>
+  <path d="M300 700 l-60 10 l40 -50 z M330 730 l-10 60 l50 -40 z" fill="#ece8df" opacity="0.85"/>
+  <circle cx="700" cy="700" r="70" fill="none" stroke="#63c174" stroke-width="22"/>
+  <path d="M668 702 l24 24 l44 -52" fill="none" stroke="#63c174" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+</body></html>

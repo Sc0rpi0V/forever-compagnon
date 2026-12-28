@@ -1,0 +1,44 @@
+{
+  "name": "forever-compagnon",
+  "productName": "Forever Compagnon",
+  "version": "0.1.0",
+  "description": "Progression, conseils, métiers et farm de ton personnage WoW Forever",
+  "author": "Boury Valentin <vboury@elsker.fr>",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "next dev -p 3007",
+    "build": "next build && node scripts/prepare-standalone.mjs",
+    "start": "next start",
+    "app": "npm run build && electron .",
+    "app:build": "npm run build && electron-builder --mac --arm64",
+    "icon": "electron scripts/make-icon.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "electron": "^44.9.1",
+    "electron-builder": "^26.15.3",
+    "next": "^15.5.28",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3"
+  },
+  "build": {
+    "appId": "fr.elsker.forever-compagnon",
+    "productName": "Forever Compagnon",
+    "files": ["electron/**"],
+    "afterPack": "scripts/after-pack.cjs",
+    "extraResources": [
+      { "from": ".next/standalone", "to": "server", "filter": ["**/*"] },
+      { "from": "addon", "to": "addon" }
+    ],
+    "mac": {
+      "category": "public.app-category.games",
+      "icon": "build/icon.png",
+      "target": ["dir", "dmg"],
+      "identity": null
+    },
+    "directories": { "output": "dist" }
+  }
+}

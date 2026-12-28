@@ -1,0 +1,266 @@
+-- Forever Compagnon : photographie du personnage lue par l'app Mac.
+-- WoW n'écrit les SavedVariables sur le disque qu'à la déconnexion ou après /reload.
+-- Lecture seule : l'addon ne fait que lire l'état du personnage, il n'agit jamais en jeu.
+
+ForeverCompagnonDB = ForeverCompagnonDB or {}
+local VERSION = 1
+local HISTORY_MAX = 3000
+
+local function now() return time() end
+
+local function charKey()
+  return (GetRealmName() or "?") .. "|" .. (UnitName("player") or "?")
+end
+
+local function char()
+  ForeverCompagnonDB.v = VERSION
+  ForeverCompagnonDB.chars = ForeverCompagnonDB.chars or {}
+  local k = charKey()
+  local c = ForeverCompagnonDB.chars[k] or {}
+  ForeverCompagnonDB.chars[k] = c
+  return c
+end
+
+local function itemId(link)
+  return link and tonumber(link:match("item:(%d+)")) or nil
+end
+
+-- ---------- Identité, XP, or, position ----------
+local function readCore(c)
+  local _, classToken = UnitClass("player")
+  local _, raceToken = UnitRace("player")
+  c.name = UnitName("player")
+  c.realm = GetRealmName()
+  c.faction = UnitFactionGroup("player")
+  c.class = classToken
+  c.race = raceToken
+  c.level = UnitLevel("player")
+  c.xp = UnitXP("player")
+  c.xpMax = UnitXPMax("player")
+  c.rested = GetXPExhaustion() or 0
+  c.money = GetMoney()
+  c.zone = GetRealZoneText()
+  c.subzone = GetSubZoneText()
+  c.guild = GetGuildInfo("player")
+  if C_Map and C_Map.GetBestMapForUnit then
+    local map = C_Map.GetBestMapForUnit("player")
+    c.mapId = map
+    local pos = map and C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(map, "player")
+    if pos then
+      local x, y = pos:GetXY()
+      c.x, c.y = x and math.floor(x * 1000) / 10, y and math.floor(y * 1000) / 10
+    end
+  end
+  c.updated = now()
+end
+
+-- ---------- Métiers et compétences ----------
+local function readSkills(c)
+  local profs = {}
+  if GetProfessions and GetProfessionInfo then
+    local list = { GetProfessions() }
+    for i = 1, 6 do
+      local idx = list[i]
+      if idx then
+        local name, _, rank, maxRank, _, _, line, bonus = GetProfessionInfo(idx)
+        if name then profs[#profs + 1] = { name = name, rank = rank, max = maxRank, line = line, bonus = bonus } end
+      end
+    end
+  end
+  local skills = {}
+  if GetNumSkillLines and GetSkillLineInfo then
+    for i = 1, GetNumSkillLines() do
+      local name, isHeader, _, rank, _, bonus, max = GetSkillLineInfo(i)
+      if name and not isHeader then skills[#skills + 1] = { name = name, rank = rank, max = max, bonus = bonus } end
+    end
+  end
+  if #profs == 0 then profs = skills end
+  c.professions = profs
+  c.skills = skills
+end
+
+-- ---------- Équipement ----------
+local function readGear(c)
+  local gear = {}
+  for slot = 1, 19 do
+    local link = GetInventoryItemLink("player", slot)
+    if link then gear[slot] = { id = itemId(link), link = link } end
+  end
+  c.gear = gear
+end
+
+-- ---------- Sacs et banque (compte par objet) ----------
+local function readBags(ids)
+  local counts, free, total = {}, 0, 0
+  if not (C_Container and C_Container.GetContainerNumSlots) then return counts, 0, 0 end
+  for _, bag in ipairs(ids) do
+    local n = C_Container.GetContainerNumSlots(bag) or 0
+    total = total + n
+    for slot = 1, n do
+      local info = C_Container.GetContainerItemInfo(bag, slot)
+      if info and info.itemID then
+        counts[info.itemID] = (counts[info.itemID] or 0) + (info.stackCount or 1)
+      else
+        free = free + 1
+      end
+    end
+  end
+  return counts, free, total
+end
+
+local function readInventory(c)
+  c.bags, c.bagFree, c.bagSlots = readBags({ 0, 1, 2, 3, 4 })
+  c.bagsUpdated = now()
+end
+
+local function readBank(c)
+  local ids = { -1 }
+  for b = 5, 11 do ids[#ids + 1] = b end
+  c.bank = readBags(ids)
+  c.bankUpdated = now()
+end
+
+-- ---------- Quêtes ----------
+local function readQuests(c)
+  local out = {}
+  if C_QuestLog and C_QuestLog.GetNumQuestLogEntries then
+    for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+      local info = C_QuestLog.GetInfo(i)
+      if info and not info.isHeader and info.questID then
+        out[#out + 1] = { id = info.questID, title = info.title, level = info.level,
+          done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(info.questID) or false }
+      end
+    end
+  elseif GetNumQuestLogEntries then
+    for i = 1, GetNumQuestLogEntries() do
+      local title, level, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
+      if title and not isHeader then out[#out + 1] = { id = questID, title = title, level = level, done = isComplete == 1 } end
+    end
+  end
+  c.quests = out
+end
+
+-- ---------- Réputations ----------
+local function readReps(c)
+  local out = {}
+  if C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetFactionDataByIndex then
+    for i = 1, C_Reputation.GetNumFactions() do
+      local f = C_Reputation.GetFactionDataByIndex(i)
+      if f and f.name and not f.isHeader then
+        out[#out + 1] = { id = f.factionID, name = f.name, reaction = f.reaction,
+          value = f.currentStanding, min = f.currentReactionThreshold, max = f.nextReactionThreshold }
+      end
+    end
+  elseif GetNumFactions then
+    for i = 1, GetNumFactions() do
+      local name, _, reaction, minV, maxV, value, _, _, isHeader, _, _, _, _, factionID = GetFactionInfo(i)
+      if name and not isHeader then
+        out[#out + 1] = { id = factionID, name = name, reaction = reaction, value = value, min = minV, max = maxV }
+      end
+    end
+  end
+  c.reps = out
+end
+
+-- ---------- Recettes (quand la fenêtre de métier est ouverte) ----------
+local function readRecipes(c)
+  if not (C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs) then return end
+  if C_TradeSkillUI.IsTradeSkillLinked and C_TradeSkillUI.IsTradeSkillLinked() then return end
+  if C_TradeSkillUI.IsNPCCrafting and C_TradeSkillUI.IsNPCCrafting() then return end
+  local base = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
+  local prof = base and base.professionName
+  if not prof or prof == "" then return end
+  local list = {}
+  for _, id in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
+    local info = C_TradeSkillUI.GetRecipeInfo(id)
+    if info and info.learned then
+      list[#list + 1] = { id = id, name = info.name, diff = info.relativeDifficulty, n = info.numAvailable or 0,
+        item = info.hyperlink and itemId(info.hyperlink) or nil }
+    end
+  end
+  if #list == 0 then return end
+  c.recipes = c.recipes or {}
+  c.recipes[prof] = { t = now(), skill = base.skillLevel, max = base.maxSkillLevel, list = list }
+end
+
+-- ---------- Historique (pour les courbes de progression) ----------
+local function profSig(c)
+  local t = {}
+  for _, p in ipairs(c.professions or {}) do t[p.name] = p.rank end
+  return t
+end
+
+local function pushHistory(c, reason)
+  c.history = c.history or {}
+  local last = c.history[#c.history]
+  local profs = profSig(c)
+  local changed = not last or last.lvl ~= c.level or last.xp ~= c.xp or last.money ~= c.money
+  if not changed and last then
+    for k, v in pairs(profs) do if (last.p or {})[k] ~= v then changed = true break end end
+  end
+  if not changed then return end
+  c.history[#c.history + 1] = { t = now(), lvl = c.level, xp = c.xp, xpMax = c.xpMax, money = c.money, p = profs, why = reason }
+  while #c.history > HISTORY_MAX do table.remove(c.history, 1) end
+end
+
+-- ---------- Temps de jeu (quand le joueur tape /played) ----------
+local function onPlayed(c, total, level)
+  c.played, c.playedLevel, c.playedAt = total, level, now()
+end
+
+-- ---------- Événements ----------
+local f = CreateFrame("Frame")
+local pending = {}
+local function later(key, delay, fn)
+  if pending[key] then return end
+  pending[key] = true
+  C_Timer.After(delay, function() pending[key] = nil; fn() end)
+end
+
+local function full(reason)
+  local c = char()
+  readCore(c); readSkills(c); readGear(c); readInventory(c); readQuests(c); readReps(c)
+  pushHistory(c, reason)
+end
+
+f:SetScript("OnEvent", function(_, event, ...)
+  if event == "PLAYER_ENTERING_WORLD" then
+    later("full", 3, function() full("login") end)
+  elseif event == "PLAYER_LOGOUT" then
+    full("logout")
+  elseif event == "PLAYER_LEVEL_UP" then
+    later("lvl", 1, function() full("level") end)
+  elseif event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL" then
+    later("skill", 1, function() local c = char(); readCore(c); readSkills(c); pushHistory(c, "skill") end)
+  elseif event == "PLAYER_MONEY" or event == "PLAYER_XP_UPDATE" or event == "ZONE_CHANGED_NEW_AREA" then
+    later("core", 5, function() readCore(char()) end)
+  elseif event == "BAG_UPDATE_DELAYED" then
+    later("bags", 2, function() readInventory(char()) end)
+  elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+    later("gear", 1, function() readGear(char()) end)
+  elseif event == "QUEST_LOG_UPDATE" then
+    later("quests", 5, function() readQuests(char()) end)
+  elseif event == "UPDATE_FACTION" then
+    later("reps", 5, function() readReps(char()) end)
+  elseif event == "BANKFRAME_OPENED" or event == "PLAYERBANKSLOTS_CHANGED" then
+    later("bank", 1, function() readBank(char()) end)
+  elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" then
+    later("recipes", 1, function() readRecipes(char()) end)
+  elseif event == "TIME_PLAYED_MSG" then
+    onPlayed(char(), ...)
+  end
+end)
+
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "CHAT_MSG_SKILL",
+  "PLAYER_MONEY", "PLAYER_XP_UPDATE", "ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED",
+  "QUEST_LOG_UPDATE", "UPDATE_FACTION", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "TRADE_SKILL_SHOW",
+  "TRADE_SKILL_LIST_UPDATE", "TIME_PLAYED_MSG" }) do
+  pcall(f.RegisterEvent, f, e)
+end
+
+SLASH_FOREVERCOMPAGNON1 = "/fc"
+SlashCmdList.FOREVERCOMPAGNON = function()
+  full("manual")
+  print("|cffd9a94eForever Compagnon|r : personnage relu. Tape /reload pour l'envoyer à l'app (ou déconnecte-toi).")
+  print("Astuce : ouvre ton métier une fois pour exporter tes recettes, et ta banque pour son contenu.")
+end
