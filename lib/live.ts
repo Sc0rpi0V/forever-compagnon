@@ -1,0 +1,280 @@
+// Suivi en direct pendant que WoW Forever tourne.
+// WoW n'écrit les SavedVariables qu'à la déconnexion / au /reload, mais le journal de discussion (Logs/WoWChatLog.txt,
+// activé par l'addon) est écrit au fil de l'eau : XP gagnée, butin, or ramassé, points de métier, quêtes rendues.
+// On part de la dernière sauvegarde de l'addon et on y ajoute ce que le journal raconte depuis.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { getConfig } from "./config";
+import { all } from "./db";
+import { loadPrices } from "./prices";
+import { readAddonChar, type AddonChar } from "./savedvars";
+
+// XP nécessaire par niveau (valeurs classiques), utilisée tant que l'addon n'a pas vu le niveau en jeu
+const XP_TABLE: Record<number, number> = { 1: 400, 2: 900, 3: 1400, 4: 2100, 5: 2800, 6: 3600, 7: 4500, 8: 5400, 9: 6500, 10: 7600,
+  11: 8800, 12: 10100, 13: 11400, 14: 12900, 15: 14400, 16: 16000, 17: 17700, 18: 19400, 19: 21300, 20: 23200, 21: 25200, 22: 27300,
+  23: 29400, 24: 31700, 25: 34000, 26: 36400, 27: 38900, 28: 41400, 29: 44300, 30: 47400, 31: 50800, 32: 54500, 33: 58600, 34: 62800,
+  35: 67100, 36: 71600, 37: 76100, 38: 80800, 39: 85700, 40: 90700, 41: 95800, 42: 101000, 43: 106300, 44: 111800, 45: 117500,
+  46: 123200, 47: 129100, 48: 135100, 49: 141200, 50: 147500, 51: 153900, 52: 160400, 53: 167100, 54: 173900, 55: 180800, 56: 187900,
+  57: 195000, 58: 202300, 59: 209800 };
+
+// Textes par défaut tant que l'addon n'a pas sauvegardé ceux du jeu (frFR supposé, puis enUS)
+const DEFAULTS: Record<string, string[]> = {
+  LOOT_ITEM_SELF: ["Vous recevez le butin : %s.", "You receive loot: %s."],
+  LOOT_ITEM_SELF_MULTIPLE: ["Vous recevez le butin : %sx%d.", "You receive loot: %sx%d."],
+  LOOT_ITEM_PUSHED_SELF: ["Vous recevez l'objet : %s.", "You receive item: %s."],
+  LOOT_ITEM_PUSHED_SELF_MULTIPLE: ["Vous recevez l'objet : %sx%d.", "You receive item: %sx%d."],
+  LOOT_ITEM_CREATED_SELF: ["Vous créez : %s.", "You create: %s."],
+  LOOT_ITEM_CREATED_SELF_MULTIPLE: ["Vous créez : %sx%d.", "You create: %sx%d."],
+  YOU_LOOT_MONEY: ["Vous ramassez %s", "You loot %s"],
+  LOOT_MONEY_SPLIT: ["Votre part du butin est de %s.", "Your share of the loot is %s."],
+  COMBATLOG_XPGAIN_FIRSTPERSON: ["%s meurt, vous gagnez %d points d'expérience.", "%s dies, you gain %d experience."],
+  COMBATLOG_XPGAIN_FIRSTPERSON_UNNAMED: ["Vous gagnez %d points d'expérience.", "You gain %d experience."],
+  SKILL_RANK_UP: ["Votre compétence en %s est maintenant de %d.", "Your skill in %s has increased to %d."],
+  ERR_QUEST_COMPLETE_S: ["%s terminée.", "%s completed."],
+  ERR_QUEST_REWARD_EXP_I: ["Expérience gagnée : %d.", "Experience gained: %d."],
+  ERR_QUEST_REWARD_MONEY_S: ["Reçu : %s.", "Received %s."],
+  ERR_ZONE_EXPLORED_XP: ["Découverte : %s : %d points d'expérience gagnés", "Discovered %s: %d experience gained"],
+  GOLD_AMOUNT: ["%d Or", "%d Gold"],
+  SILVER_AMOUNT: ["%d Argent", "%d Silver"],
+  COPPER_AMOUNT: ["%d Cuivre", "%d Copper"],
+};
+
+type Kind = "loot" | "create" | "money" | "xp" | "skill" | "quest";
+export type LiveEvent = { t: number; kind: Kind; text: string; item?: string; itemId?: number; n?: number; xp?: number; money?: number; mob?: string; skill?: string; rank?: number };
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Format WoW ("%s", "%d", "%1$s") -> expression régulière
+export function toRegex(fmt: string, anchorEnd = true) {
+  const parts: string[] = [];
+  const re = /%(\d+\$)?([sd])/g;
+  let m: RegExpExecArray | null, last = 0;
+  while ((m = re.exec(fmt))) {
+    parts.push(esc(fmt.slice(last, m.index)));
+    // Dernier champ texte d'un motif non ancré : gourmand, sinon il ne capte qu'un caractère
+    const isLast = !/%(\d+\$)?[sd]/.test(fmt.slice(m.index + m[0].length)) && !anchorEnd && !fmt.slice(m.index + m[0].length).trim();
+    parts.push(m[2] === "d" ? "(\\d[\\d\\u00a0\\u202f .,]*\\d|\\d)" : isLast ? "(.+)" : "(.+?)");
+    last = m.index + m[0].length;
+  }
+  parts.push(esc(fmt.slice(last)));
+  return new RegExp("^" + parts.join("") + (anchorEnd ? "$" : ""));
+}
+const int = (s: string) => parseInt(s.replace(/[^\d]/g, ""), 10) || 0;
+
+function patterns(strings: Record<string, string>) {
+  const pick = (k: string) => (strings[k] ? [strings[k]] : []).concat(DEFAULTS[k] ?? []);
+  const rx = (k: string, end = true) => pick(k).map((f) => toRegex(f, end));
+  const coin = (k: string) => pick(k).map((f) => new RegExp(esc(f).replace("%d", "(\\d+)")));
+  return {
+    lootMulti: rx("LOOT_ITEM_SELF_MULTIPLE").concat(rx("LOOT_ITEM_PUSHED_SELF_MULTIPLE")),
+    loot: rx("LOOT_ITEM_SELF").concat(rx("LOOT_ITEM_PUSHED_SELF")),
+    createMulti: rx("LOOT_ITEM_CREATED_SELF_MULTIPLE"),
+    create: rx("LOOT_ITEM_CREATED_SELF").concat(rx("TRADESKILL_LOG_FIRSTPERSON")),
+    money: rx("YOU_LOOT_MONEY", false).concat(rx("LOOT_MONEY_SPLIT", false), rx("ERR_QUEST_REWARD_MONEY_S", false)),
+    xpKill: rx("COMBATLOG_XPGAIN_FIRSTPERSON", false),
+    xp: rx("COMBATLOG_XPGAIN_FIRSTPERSON_UNNAMED", false).concat(rx("ERR_QUEST_REWARD_EXP_I", false)),
+    xpZone: rx("ERR_ZONE_EXPLORED_XP", false),
+    skill: rx("SKILL_RANK_UP", false),
+    quest: rx("ERR_QUEST_COMPLETE_S"),
+    gold: coin("GOLD_AMOUNT"), silver: coin("SILVER_AMOUNT"), copper: coin("COPPER_AMOUNT"),
+  };
+}
+type Pat = ReturnType<typeof patterns>;
+
+function coins(s: string, p: Pat) {
+  const f = (l: RegExp[]) => { for (const r of l) { const m = r.exec(s); if (m) return +m[1]; } return 0; };
+  return f(p.gold) * 10000 + f(p.silver) * 100 + f(p.copper);
+}
+
+// "|cff1eff00|Hitem:4234::::|h[Cuir lourd]|h|r" ou "[Cuir lourd]" -> nom + id
+function itemOf(raw: string) {
+  const id = /\|Hitem:(\d+)/.exec(raw);
+  const name = /\[([^\]]+)\]/.exec(raw);
+  return { itemId: id ? +id[1] : undefined, item: (name ? name[1] : raw).replace(/\|c[0-9a-f]{8}|\|r|\|H[^|]*\|h|\|h/gi, "").trim() };
+}
+
+export function parseLine(t: number, text: string, p: Pat): LiveEvent | null {
+  const first = (l: RegExp[]) => { for (const r of l) { const m = r.exec(text); if (m) return m; } return null; };
+  let m: RegExpExecArray | null;
+  if ((m = first(p.xpKill))) return { t, kind: "xp", text, mob: m[1], xp: int(m[2]) };
+  if ((m = first(p.xpZone))) return { t, kind: "xp", text, xp: int(m[2]) };
+  if ((m = first(p.xp))) return { t, kind: "xp", text, xp: int(m[1]) };
+  if ((m = first(p.skill))) return { t, kind: "skill", text, skill: m[1], rank: int(m[2]) };
+  if ((m = first(p.lootMulti))) return { t, kind: "loot", text, ...itemOf(m[1]), n: int(m[2]) };
+  if ((m = first(p.loot))) return { t, kind: "loot", text, ...itemOf(m[1]), n: 1 };
+  if ((m = first(p.createMulti))) return { t, kind: "create", text, ...itemOf(m[1]), n: int(m[2]) };
+  if ((m = first(p.create))) return { t, kind: "create", text, ...itemOf(m[1]), n: 1 };
+  if ((m = first(p.money))) { const c = coins(m[1], p); return c ? { t, kind: "money", text, money: c } : null; }
+  if ((m = first(p.quest))) return { t, kind: "quest", text, item: m[1] };
+  return null;
+}
+export const defaultPatterns = () => patterns({});
+
+// ---------- Processus WoW ----------
+export function wowProcess(wowDir: string): { pid: number; since: number } | null {
+  try {
+    const out = execFileSync("ps", ["-axo", "pid=,lstart=,command="], { encoding: "utf8", timeout: 3000 });
+    for (const line of out.split("\n")) {
+      if (!line.includes("World of Warcraft.app/Contents/MacOS/")) continue;
+      if (!line.includes(path.basename(wowDir))) continue;
+      // "  4521 Mon Dec 28 15:01:02 2026     /Applications/World of Warcraft/_forever_/World of Warcraft.app/..."
+      const m = /^\s*(\d+)\s+\w{3}\s+(\w{3})\s+(\d+)\s+(\d+:\d+:\d+)\s+(\d{4})\s/.exec(line);
+      if (m) return { pid: +m[1], since: Date.parse(`${m[2]} ${m[3]} ${m[5]} ${m[4]}`) };
+    }
+  } catch { /* ps indisponible */ }
+  return null;
+}
+
+// ---------- Lecture incrémentale du journal ----------
+type Tail = { file: string; ino: number; offset: number; events: LiveEvent[]; partial: string; patKey: string };
+const g = globalThis as { __foreverTail?: Tail };
+const MAX_BACK = 8 * 1024 * 1024; // au premier passage, on ne relit que la fin du fichier
+
+function readTail(file: string, p: Pat, patKey: string): LiveEvent[] {
+  let st: fs.Stats;
+  try { st = fs.statSync(file); } catch { g.__foreverTail = undefined; return []; }
+  let tail = g.__foreverTail;
+  if (!tail || tail.file !== file || tail.ino !== st.ino || st.size < tail.offset || tail.patKey !== patKey) {
+    tail = { file, ino: st.ino, offset: Math.max(0, st.size - MAX_BACK), events: [], partial: "", patKey };
+    g.__foreverTail = tail;
+  }
+  if (st.size > tail.offset) {
+    const fd = fs.openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(st.size - tail.offset);
+      fs.readSync(fd, buf, 0, buf.length, tail.offset);
+      tail.offset = st.size;
+      const lines = (tail.partial + buf.toString("utf8")).split(/\r?\n/);
+      tail.partial = lines.pop() ?? "";
+      const now = Date.now();
+      for (const line of lines) {
+        // "12/28 15:42:10.123  Vous recevez le butin : [Cuir lourd]x2."
+        const m = /^(\d{1,2})\/(\d{1,2}) (\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?\s+(.*)$/.exec(line);
+        if (!m) continue;
+        const y = new Date().getFullYear();
+        let t = new Date(y, +m[1] - 1, +m[2], +m[3], +m[4], +m[5], +(m[6] ?? 0)).getTime();
+        if (t > now + 86400_000) t = new Date(y - 1, +m[1] - 1, +m[2], +m[3], +m[4], +m[5]).getTime(); // journal de l'an dernier
+        const ev = parseLine(t, m[7].trim(), p);
+        if (ev) tail.events.push(ev);
+      }
+      if (tail.events.length > 50000) tail.events = tail.events.slice(-30000);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  return tail.events;
+}
+
+// Noms d'objets -> id et prix marchand, d'après les infobulles Wowhead déjà en cache
+let tipIndex: { at: number; byName: Map<string, number>; sell: Map<number, number> } | null = null;
+function tipsIndex() {
+  if (tipIndex && Date.now() - tipIndex.at < 5 * 60_000) return tipIndex;
+  const byName = new Map<string, number>(), sell = new Map<number, number>();
+  for (const r of all<{ body: string }>("SELECT body FROM cache WHERE key LIKE 'tip:%'")) {
+    try { const t = JSON.parse(r.body); if (t.name) byName.set(t.name.toLowerCase(), t.id); sell.set(t.id, t.sell ?? 0); } catch { /* */ }
+  }
+  tipIndex = { at: Date.now(), byName, sell };
+  return tipIndex;
+}
+
+export type Live = Awaited<ReturnType<typeof getLive>>;
+
+export async function getLive() {
+  const cfg = getConfig();
+  const proc = wowProcess(cfg.wowDir);
+  const { char: ad } = readAddonChar(cfg.wowDir, cfg.name);
+  const strings = ad?.source === "addon" ? ad.strings : {};
+  const patKey = JSON.stringify(strings);
+  const file = path.join(cfg.wowDir, "Logs", "WoWChatLog.txt");
+  const logExists = fs.existsSync(file);
+  const events = logExists ? readTail(file, patterns(strings), patKey) : [];
+  const logMtime = logExists ? fs.statSync(file).mtimeMs : null;
+
+  // Session : depuis le lancement du jeu ; sinon la dernière série d'événements (coupure > 30 min)
+  let since = proc?.since ?? null;
+  if (!since && events.length) {
+    let i = events.length - 1;
+    while (i > 0 && events[i].t - events[i - 1].t < 30 * 60_000) i--;
+    since = events[i].t;
+  }
+  const sess = since ? events.filter((e) => e.t >= since! - 1000) : [];
+  const end = proc ? Date.now() : sess.length ? sess[sess.length - 1].t : Date.now();
+  const hours = since ? Math.max(1 / 60, (end - since) / 3600_000) : 0;
+
+  const prices = loadPrices(cfg.wowDir, ad?.faction || "Alliance");
+  const ti = tipsIndex();
+  const valueOf = (id: number | undefined, name: string) => {
+    const known = id ?? ti.byName.get(name.toLowerCase());
+    const p = known ? prices.byId.get(known) : undefined;
+    return { id: known, ah: p ? p.median ?? p.min : null, sell: known ? ti.sell.get(known) ?? 0 : 0 };
+  };
+
+  const loot = new Map<string, { name: string; id?: number; n: number; ah: number | null; sell: number }>();
+  let xp = 0, kills = 0, money = 0, quests = 0;
+  const skills: Record<string, { from: number; to: number }> = {};
+  const created = new Map<string, number>();
+  for (const e of sess) {
+    if (e.kind === "xp") { xp += e.xp ?? 0; if (e.mob) kills++; }
+    else if (e.kind === "money") money += e.money ?? 0;
+    else if (e.kind === "quest") quests++;
+    else if (e.kind === "skill" && e.skill) { const s = skills[e.skill]; skills[e.skill] = { from: s ? s.from : (e.rank ?? 1) - 1, to: e.rank ?? 0 }; }
+    else if (e.kind === "loot" && e.item) {
+      const k = e.item.toLowerCase();
+      const cur = loot.get(k) ?? { name: e.item, n: 0, ...valueOf(e.itemId, e.item) };
+      cur.n += e.n ?? 1;
+      loot.set(k, cur);
+    } else if (e.kind === "create" && e.item) created.set(e.item, (created.get(e.item) ?? 0) + (e.n ?? 1));
+  }
+  const lootList = [...loot.values()].map((l) => ({ ...l, value: (l.ah ?? l.sell) * l.n })).sort((a, b) => b.value - a.value);
+  const lootValue = lootList.reduce((a, l) => a + l.value, 0);
+
+  const live = liveChar(ad, events);
+  const xpPerHour = hours ? xp / hours : 0;
+  const toNext = live && live.xpMax && xpPerHour > 0 ? ((live.xpMax - live.xp) / xpPerHour) * 3600_000 : null;
+
+  return {
+    now: Date.now(),
+    running: !!proc, pid: proc?.pid ?? null, since,
+    log: { exists: logExists, mtime: logMtime, active: !!(logMtime && Date.now() - logMtime < 10 * 60_000) },
+    addon: { at: ad ? ad.updated * 1000 : null, fileMtime: ad?.fileMtime ?? null, source: ad?.source ?? null, strings: Object.keys(strings).length },
+    prices: { at: prices.at, count: prices.byId.size },
+    session: {
+      hours, xp, kills, money, quests, lootValue,
+      xpPerHour, moneyPerHour: hours ? money / hours : 0, lootPerHour: hours ? lootValue / hours : 0,
+      skills: Object.entries(skills).map(([name, v]) => ({ name, ...v })), loot: lootList.slice(0, 40),
+      created: [...created.entries()].map(([name, n]) => ({ name, n })),
+      recent: sess.slice(-25).reverse().map(({ t, kind, text }) => ({ t, kind, text })),
+      xpCurve: cumulative(sess.filter((e) => e.kind === "xp").map((e) => [e.t, e.xp ?? 0])),
+    },
+    live, toNext,
+  };
+}
+
+function cumulative(pts: [number, number][]) {
+  let s = 0;
+  const out = pts.map(([t, v]) => [t, (s += v)] as [number, number]);
+  // au plus 300 points pour la courbe
+  const step = Math.ceil(out.length / 300);
+  return step > 1 ? out.filter((_, i) => i % step === 0 || i === out.length - 1) : out;
+}
+
+function liveChar(ad: AddonChar | null, events: LiveEvent[]) {
+  if (!ad) return null;
+  const base = ad.updated * 1000;
+  const xpMaxOf = (lvl: number) => ad.xpByLevel?.[lvl] || XP_TABLE[lvl] || 0;
+  let level = ad.level, xp = ad.xp ?? 0, xpMax = ad.xpMax || xpMaxOf(level), money = ad.money ?? 0;
+  const profs: Record<string, { rank: number; max: number }> = Object.fromEntries((ad.professions ?? []).map((p) => [p.name, { rank: p.rank, max: p.max }]));
+  let changed = 0;
+  for (const e of events) {
+    if (e.t <= base) continue;
+    changed++;
+    if (e.kind === "xp" && level < 60) {
+      xp += e.xp ?? 0;
+      while (xpMax > 0 && xp >= xpMax && level < 60) { xp -= xpMax; level++; xpMax = xpMaxOf(level); }
+    } else if (e.kind === "money") money += e.money ?? 0;
+    else if (e.kind === "skill" && e.skill) profs[e.skill] = { rank: e.rank ?? 0, max: Math.max(profs[e.skill]?.max ?? 0, e.rank ?? 0) };
+  }
+  // "money" n'ajoute que l'or ramassé : achats et ventes ne passent pas dans le journal
+  return { level, xp, xpMax, money, profs, base, changed, moneyApprox: changed > 0 };
+}

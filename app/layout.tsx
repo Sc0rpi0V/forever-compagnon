@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { headers } from "next/headers";
+import { LiveBar } from "@/components/LiveBar";
 import { Nav } from "@/components/Nav";
 import { getState } from "@/lib/state";
 import "./globals.css";
@@ -29,7 +30,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <span>Non affilié à Blizzard Entertainment</span>
             </div>
           </aside>
-          <main>{children}</main>
+          <main><LiveBar />{children}</main>
         </div>
       </body>
     </html>

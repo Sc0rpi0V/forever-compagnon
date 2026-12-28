@@ -4,7 +4,7 @@ import { list, parseSavedVariables, type LuaTable, type LuaValue } from "./lua";
 
 // Données exportées par l'addon ForeverCompagnon (écrites par WoW à la déconnexion ou après /reload)
 export type AddonProf = { name: string; rank: number; max: number; bonus?: number; line?: number };
-export type AddonRecipe = { id: number; name: string; diff: number; n: number; item?: number };
+export type AddonRecipe = { id: number; name: string; diff: number; n: number; item?: number; qty?: number; mats?: { id: number; n: number }[] };
 export type AddonChar = {
   key: string; name: string; realm: string; faction?: string; class?: string; race?: string;
   level: number; xp?: number; xpMax?: number; rested?: number; money?: number;
@@ -18,6 +18,8 @@ export type AddonChar = {
   recipes: Record<string, { t: number; skill: number; max: number; list: AddonRecipe[] }>;
   history: { t: number; lvl: number; xp: number; xpMax: number; money: number; p: Record<string, number> }[];
   played?: number; playedAt?: number;
+  xpByLevel: Record<number, number>;      // XP nécessaire par niveau, vue en jeu
+  strings: Record<string, string>;        // textes localisés du jeu (pour lire WoWChatLog.txt)
   updated: number;     // secondes (horloge du jeu)
   fileMtime: number;   // ms : date d'écriture du fichier par WoW
   source: "addon" | "naowh";
@@ -69,7 +71,8 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
         const recipes: AddonChar["recipes"] = {};
         for (const [prof, r] of Object.entries((c.recipes as LuaTable) || {})) {
           const rt = r as LuaTable;
-          recipes[prof] = { t: n(rt.t), skill: n(rt.skill), max: n(rt.max), list: list<LuaTable>(rt.list).map((x) => ({ id: n(x.id), name: s(x.name), diff: n(x.diff), n: n(x.n), item: n(x.item) || undefined })) };
+          recipes[prof] = { t: n(rt.t), skill: n(rt.skill), max: n(rt.max), list: list<LuaTable>(rt.list).map((x) => ({ id: n(x.id), name: s(x.name), diff: n(x.diff), n: n(x.n), item: n(x.item) || undefined, qty: n(x.qty) || undefined,
+            mats: x.mats ? list<LuaTable>(x.mats).map((m) => ({ id: n(m.id), n: n(m.n) || 1 })) : undefined })) };
         }
         const ch: AddonChar = {
           key, name: s(c.name), realm: s(c.realm), faction: s(c.faction), class: s(c.class), race: s(c.race),
@@ -83,6 +86,8 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
           recipes,
           history: list<LuaTable>(c.history).map((h) => ({ t: n(h.t), lvl: n(h.lvl), xp: n(h.xp), xpMax: n(h.xpMax), money: n(h.money), p: Object.fromEntries(Object.entries((h.p as LuaTable) || {}).map(([k, v]) => [k, n(v)])) })),
           played: n(c.played) || undefined, playedAt: n(c.playedAt) || undefined,
+          xpByLevel: counts(c.xpByLevel),
+          strings: Object.fromEntries(Object.entries((db?.strings as LuaTable) || {}).filter(([, v]) => typeof v === "string")) as Record<string, string>,
           updated: n(c.updated), fileMtime: mtime, source: "addon",
         };
         if (!best || ch.updated > best.updated) best = ch;
@@ -107,7 +112,7 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
           const ch: AddonChar = {
             key: `${realm}|${cname}`, name: cname, realm: realm.replace(/-(Alliance|Horde)$/, ""), class: s(c.class),
             level: n(c.level), money: n(c.money), professions: [], skills: [], gear: {}, bags: {}, bank: {}, quests: [], reps: [],
-            recipes: {}, history: [], updated: Math.floor(mtime / 1000), fileMtime: mtime, source: "naowh",
+            recipes: {}, history: [], xpByLevel: {}, strings: {}, updated: Math.floor(mtime / 1000), fileMtime: mtime, source: "naowh",
           };
           if (!best || ch.level > best.level) best = ch;
         }

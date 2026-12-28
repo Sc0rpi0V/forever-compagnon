@@ -150,6 +150,30 @@ label.f { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; co
 .mats .miss { color: var(--warn); }
 .mats .okk { color: var(--good); }
 
+/* ---------- Barre « En direct » ---------- */
+.livebar {
+  position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin: -26px -30px 22px; padding: 10px 30px; font-size: 13px;
+  background: rgba(13, 14, 16, 0.86); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line);
+}
+[data-shell="electron"] .livebar { margin-top: -30px; }
+.livebar.off { color: var(--muted); }
+.livebar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.livebar .dot.on { background: var(--good); box-shadow: 0 0 0 0 rgba(99, 193, 116, 0.6); animation: pulse 2s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(99, 193, 116, 0.55); } 70% { box-shadow: 0 0 0 8px rgba(99, 193, 116, 0); } 100% { box-shadow: 0 0 0 0 rgba(99, 193, 116, 0); } }
+.livebar .bar { height: 6px; }
+
+/* ---------- Calculateur ---------- */
+.input.mini { height: 28px; padding: 0 7px; font-size: 12.5px; }
+.input.num { text-align: right; }
+select.input { appearance: auto; }
+button.link { color: var(--gold); font-size: inherit; }
+button.link:hover { text-decoration: underline; }
+.t.profit td { vertical-align: middle; }
+.num .faint { white-space: normal; }
+main { overflow-x: clip; }
+.t.profit th { white-space: nowrap; }
+
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
   .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }
