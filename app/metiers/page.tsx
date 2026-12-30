@@ -90,10 +90,11 @@ export default async function Metiers() {
       <h2>Cuir et peaux en stock</h2>
       <div className="card">
         {s.leather.length ? (
-          <table className="t"><thead><tr><th>Matière</th><th className="num">Quantité</th><th className="num">Prix marchand</th></tr></thead>
-            <tbody>{s.leather.map((l) => <tr key={l.id}><td><Item name={l.name} icon={l.icon} url={`${WH}item=${l.id}`} /></td><td className="num">{l.n}</td><td className="num muted">{money(l.sell * l.n, true)}</td></tr>)}</tbody></table>
+          <table className="t"><thead><tr><th>Matière</th><th className="num">Quantité</th><th className="num">Prix HV (unité)</th><th className="num">Valeur HV</th><th className="num">Valeur marchand</th></tr></thead>
+            <tbody>{s.leather.map((l) => <tr key={l.id}><td><Item name={l.name} icon={l.icon} url={`${WH}item=${l.id}`} /></td><td className="num">{l.n}</td>
+              <td className="num muted">{l.ah != null ? money(l.ah, true) : "–"}</td><td className="num">{l.ah != null ? money(l.ah * l.n, true) : "–"}</td><td className="num muted">{money(l.sell * l.n, true)}</td></tr>)}</tbody></table>
         ) : <Empty>{s.addon.source === "addon" ? "Pas de cuir dans tes sacs (ouvre ta banque en jeu pour la compter aussi)." : "Les sacs et la banque arrivent avec l'addon."}</Empty>}
-        <p className="faint" style={{ margin: "10px 0 0" }}>Prix marchand Wowhead. Le prix de l&apos;hôtel des ventes se lit en jeu avec Auctionator.{s.addon.bankAt ? ` Banque lue ${ago(s.addon.bankAt)}.` : " Banque jamais lue : ouvre-la une fois en jeu."}</p>
+        <p className="faint" style={{ margin: "10px 0 0" }}>Prix HV : plus bas prix Forever (Europe) fourni par NaowhForever, ou tes propres scans. Pour savoir s&apos;il vaut mieux crafter : onglet <a className="link" href="/rentabilite">Rentabilité</a>.{s.addon.bankAt ? ` Banque lue ${ago(s.addon.bankAt)}.` : " Banque jamais lue : ouvre-la une fois en jeu."}</p>
       </div>
 
       <h2>Dépeçage : zones par compétence</h2>

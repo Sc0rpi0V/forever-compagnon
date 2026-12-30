@@ -3,7 +3,7 @@
 -- Lecture seule : l'addon ne fait que lire l'état du personnage, il n'agit jamais en jeu.
 
 ForeverCompagnonDB = ForeverCompagnonDB or {}
-local VERSION = 1
+local VERSION = 2
 local HISTORY_MAX = 3000
 
 local function now() return time() end
@@ -174,8 +174,22 @@ local function readRecipes(c)
   for _, id in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
     local info = C_TradeSkillUI.GetRecipeInfo(id)
     if info and info.learned then
-      list[#list + 1] = { id = id, name = info.name, diff = info.relativeDifficulty, n = info.numAvailable or 0,
-        item = info.hyperlink and itemId(info.hyperlink) or nil }
+      local r = { id = id, name = info.name, diff = info.relativeDifficulty, n = info.numAvailable or 0 }
+      -- Objet créé et composants (pour le calculateur de rentabilité de l'app)
+      local okOut, out = pcall(C_TradeSkillUI.GetRecipeOutputItemData, id)
+      if okOut and type(out) == "table" then r.item = out.itemID end
+      if not r.item and C_TradeSkillUI.GetRecipeLink then r.item = itemId(C_TradeSkillUI.GetRecipeItemLink and C_TradeSkillUI.GetRecipeItemLink(id)) end
+      local okS, sch = pcall(C_TradeSkillUI.GetRecipeSchematic, id, false)
+      if okS and type(sch) == "table" then
+        r.qty = sch.quantityMin
+        local mats = {}
+        for _, slot in ipairs(sch.reagentSlotSchematics or {}) do
+          local first = slot.reagents and slot.reagents[1]
+          if first and first.itemID then mats[#mats + 1] = { id = first.itemID, n = slot.quantityRequired or 1 } end
+        end
+        if #mats > 0 then r.mats = mats end
+      end
+      list[#list + 1] = r
     end
   end
   if #list == 0 then return end
@@ -208,6 +222,30 @@ local function onPlayed(c, total, level)
   c.played, c.playedLevel, c.playedAt = total, level, now()
 end
 
+-- ---------- Textes du jeu (localisés) : l'app s'en sert pour lire le journal de discussion en direct ----------
+local STRINGS = { "LOOT_ITEM_SELF", "LOOT_ITEM_SELF_MULTIPLE", "LOOT_ITEM_PUSHED_SELF", "LOOT_ITEM_PUSHED_SELF_MULTIPLE",
+  "LOOT_ITEM_CREATED_SELF", "LOOT_ITEM_CREATED_SELF_MULTIPLE", "YOU_LOOT_MONEY", "LOOT_MONEY_SPLIT",
+  "COMBATLOG_XPGAIN_FIRSTPERSON", "COMBATLOG_XPGAIN_FIRSTPERSON_UNNAMED", "COMBATLOG_XPGAIN_EXHAUSTION1",
+  "SKILL_RANK_UP", "ERR_QUEST_COMPLETE_S", "ERR_QUEST_REWARD_EXP_I", "ERR_QUEST_REWARD_MONEY_S", "TRADESKILL_LOG_FIRSTPERSON",
+  "GOLD_AMOUNT", "SILVER_AMOUNT", "COPPER_AMOUNT", "LEVEL_UP", "ERR_ZONE_EXPLORED", "ERR_ZONE_EXPLORED_XP" }
+local function saveStrings()
+  local t = {}
+  for _, k in ipairs(STRINGS) do if type(_G[k]) == "string" then t[k] = _G[k] end end
+  ForeverCompagnonDB.strings = t
+  ForeverCompagnonDB.locale = GetLocale()
+end
+
+-- Journal de discussion (Logs/WoWChatLog.txt) : écrit au fil de l'eau, c'est ce qui permet le suivi en direct
+local function liveLogging()
+  if ForeverCompagnonDB.liveOff then return end
+  if LoggingChat and not LoggingChat() then LoggingChat(true) end
+end
+
+local function rememberXp(c)
+  c.xpByLevel = c.xpByLevel or {}
+  if c.level and c.xpMax and c.xpMax > 0 then c.xpByLevel[c.level] = c.xpMax end
+end
+
 -- ---------- Événements ----------
 local f = CreateFrame("Frame")
 local pending = {}
@@ -220,12 +258,13 @@ end
 local function full(reason)
   local c = char()
   readCore(c); readSkills(c); readGear(c); readInventory(c); readQuests(c); readReps(c)
+  rememberXp(c)
   pushHistory(c, reason)
 end
 
 f:SetScript("OnEvent", function(_, event, ...)
   if event == "PLAYER_ENTERING_WORLD" then
-    later("full", 3, function() full("login") end)
+    later("full", 3, function() saveStrings(); liveLogging(); full("login") end)
   elseif event == "PLAYER_LOGOUT" then
     full("logout")
   elseif event == "PLAYER_LEVEL_UP" then
@@ -259,8 +298,21 @@ for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_LEVEL_UP"
 end
 
 SLASH_FOREVERCOMPAGNON1 = "/fc"
-SlashCmdList.FOREVERCOMPAGNON = function()
+SlashCmdList.FOREVERCOMPAGNON = function(msg)
+  msg = (msg or ""):lower()
+  if msg == "live off" then
+    ForeverCompagnonDB.liveOff = true
+    if LoggingChat then LoggingChat(false) end
+    print("|cffd9a94eForever Compagnon|r : suivi en direct coupé (journal de discussion désactivé).")
+    return
+  elseif msg == "live on" then
+    ForeverCompagnonDB.liveOff = nil
+    liveLogging()
+    print("|cffd9a94eForever Compagnon|r : suivi en direct activé (journal de discussion WoWChatLog.txt).")
+    return
+  end
   full("manual")
   print("|cffd9a94eForever Compagnon|r : personnage relu. Tape /reload pour l'envoyer à l'app (ou déconnecte-toi).")
   print("Astuce : ouvre ton métier une fois pour exporter tes recettes, et ta banque pour son contenu.")
+  print("Suivi en direct : " .. (ForeverCompagnonDB.liveOff and "coupé (/fc live on)" or "actif (/fc live off pour le couper)"))
 end

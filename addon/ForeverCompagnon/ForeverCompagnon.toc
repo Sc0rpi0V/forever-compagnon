@@ -2,7 +2,7 @@
 ## Title: Forever Compagnon
 ## Notes: Exporte ton personnage (niveau, or, métiers, recettes, sacs, quêtes, réputations) pour l'app Mac Forever Compagnon. /fc
 ## Author: Boury Valentin
-## Version: 1.0.0
+## Version: 1.1.0
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## SavedVariables: ForeverCompagnonDB
 

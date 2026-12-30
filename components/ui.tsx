@@ -18,7 +18,7 @@ export function money(c: number | null | undefined, short = false) {
   if (c == null) return "–";
   const g = Math.floor(c / 10000), s = Math.floor((c % 10000) / 100), cu = c % 100;
   if (short) return g ? `${g.toLocaleString("fr-FR")} po` : s ? `${s} pa` : `${cu} pc`;
-  return [g && `${g.toLocaleString("fr-FR")} po`, s && `${s} pa`, (!g || cu) && `${cu} pc`].filter(Boolean).join(" ");
+  return [g && `${g.toLocaleString("fr-FR")} po`, s && `${s} pa`, (cu || (!g && !s)) && `${cu} pc`].filter(Boolean).join(" ");
 }
 
 export function Badge({ children, tone }: { children: ReactNode; tone?: "ok" | "warn" | "info" | "gold" | "" }) {

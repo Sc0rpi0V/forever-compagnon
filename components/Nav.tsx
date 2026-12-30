@@ -4,10 +4,12 @@ import { usePathname } from "next/navigation";
 
 const LINKS = [
   ["/", "◆", "Accueil"],
+  ["/direct", "●", "En direct"],
   ["/progression", "↗", "Progression"],
   ["/equipement", "⚔", "Équipement"],
   ["/metiers", "✂", "Métiers"],
   ["/farm", "⛏", "Farm & or"],
+  ["/rentabilite", "⚖", "Rentabilité"],
   ["/heritage", "★", "Héritage"],
   ["/actus", "✉", "Mises à jour"],
   ["/guides", "☰", "Guides"],

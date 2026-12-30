@@ -200,3 +200,20 @@ export function news(force = false) {
     });
   }, force);
 }
+
+// ---------- Infobulles de recette (composants + objet créé) ----------
+export type SpellTip = { id: number; name: string | null; icon?: string; mats: { id: number; n: number; name: string }[]; item: number | null };
+async function loadSpell(id: number): Promise<SpellTip> {
+  const j = JSON.parse(await getText(`https://nether.wowhead.com/forever/tooltip/spell/${id}?locale=2`, 15000));
+  const raw: string = j.tooltip || "";
+  const comp = /Composants\s*:?\s*<br \/>\s*<div class="indent[^"]*">([\s\S]*?)<\/div>/.exec(raw);
+  const mats = comp ? [...comp[1].matchAll(/item=(\d+)[^"]*">([\s\S]*?)<\/a>(?:&nbsp;\((\d+)\))?/g)].map((m) => ({ id: +m[1], name: clean(m[2]), n: m[3] ? +m[3] : 1 })) : [];
+  const after = comp ? raw.slice(raw.indexOf(comp[0]) + comp[0].length) : raw;
+  const out = /<span class="q\d?"><a href="\/forever\/fr\/item=(\d+)/.exec(after);
+  return { id, name: j.name ?? null, icon: j.icon, mats, item: out ? +out[1] : null };
+}
+export async function spellTips(ids: number[]): Promise<Record<number, SpellTip>> {
+  const uniq = [...new Set(ids.filter(Boolean))];
+  const res = await pool(uniq, 8, async (id) => (await cached<SpellTip>(`spell:${id}`, 30 * 24 * H, () => loadSpell(id))).value ?? { id, name: null, mats: [], item: null });
+  return Object.fromEntries(res.map((t) => [t.id, t]));
+}

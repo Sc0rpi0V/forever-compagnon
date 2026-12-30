@@ -2,6 +2,7 @@
 import { getConfig } from "./config";
 import { all, run } from "./db";
 import * as G from "./guide-data";
+import { loadPrices } from "./prices";
 import { readAddonChar, type AddonChar } from "./savedvars";
 import {
   armory, armoryPage, foreverwow, news, PROF_SLUG, profGuide, SLOT_TS, srcFr, timesaver, tips, iconUrl, WH,
@@ -244,11 +245,13 @@ async function buildState(force: boolean) {
   }
   const profKnown = profsRaw.length > 0;
 
-  // ---------- Inventaire : valeur marchand des sacs ----------
+  // ---------- Inventaire : valeur des sacs (marchand) et prix de l'HV Forever ----------
+  const prices = loadPrices(cfg.wowDir, ad?.faction || ch?.faction?.replace(/^(\w)(\w+)$/, (_, a, b) => a + b.toLowerCase()) || "Alliance");
+  const ahOf = (id: number) => prices.byId.get(id) ?? null;
   const bagValue = ad ? Object.entries(ad.bags).reduce((a, [id, n]) => a + (info[+id]?.sell ?? 0) * n, 0) : null;
   const leatherIds = new Set([2934, 2318, 783, 2319, 4232, 4234, 4235, 4304, 8169, 8170, 8171, 15417, 15408, 15412, 15414, 15415, 15416, 15410, 17012, 15407, 4233, 4236, 4231]);
   const leather = ad ? [...new Set([...Object.keys(ad.bags), ...Object.keys(ad.bank)].map(Number))].filter((id) => leatherIds.has(id))
-    .map((id) => ({ id, name: frname(id), n: have(id), sell: info[id]?.sell ?? 0, icon: iconUrl(info[id]?.icon, "small") })).sort((a, b) => b.n - a.n) : [];
+    .map((id) => ({ id, name: frname(id), n: have(id), sell: info[id]?.sell ?? 0, ah: ahOf(id)?.min ?? null, icon: iconUrl(info[id]?.icon, "small") })).sort((a, b) => b.n - a.n) : [];
 
   // ---------- Progression (historique addon + photos de l'app) ----------
   recordSnapshot(ad, ch, avgIlvl);
