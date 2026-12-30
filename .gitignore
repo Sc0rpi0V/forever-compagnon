@@ -3,3 +3,8 @@ node_modules/
 next-env.d.ts
 data/
 dist/
+
+# caches et outils locaux
+*.tsbuildinfo
+.claude/
+build/*.icns.tmp

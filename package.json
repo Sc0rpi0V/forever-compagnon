@@ -3,7 +3,7 @@
   "productName": "Forever Compagnon",
   "version": "0.1.0",
   "description": "Progression, conseils, métiers et farm de ton personnage WoW Forever",
-  "author": "Boury Valentin <vboury@elsker.fr>",
+  "author": "Sc0rpi0V",
   "private": true,
   "main": "electron/main.cjs",
   "scripts": {
