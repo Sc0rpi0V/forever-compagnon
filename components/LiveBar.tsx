@@ -70,7 +70,9 @@ export function LiveBar() {
       <span>{Math.round(l.session.xpPerHour).toLocaleString("fr-FR")} <span className="faint">XP/h</span></span>
       {l.toNext && <span className="faint">niveau suivant ≈ {dur(l.toNext)}</span>}
       <span>{money(Math.round(l.session.moneyPerHour + l.session.lootPerHour), true)}<span className="faint">/h</span></span>
-      {!l.log.active && <span className="warn" title="L'addon 1.3.1 force l'écriture du journal toutes les 15 s ; sans lui, WoW ne l'écrit que par paquets ou au /reload">journal muet depuis 10 min : /reload en jeu</span>}
+      {l.log.open === false
+        ? <span className="warn" title="WoW n'a pas le fichier WoWChatLog.txt ouvert : l'addon 1.3.2 le rallume à chaque connexion">journal fermé par le jeu : /reload ou /fc live</span>
+        : !l.log.active && <span className="warn" title="L'addon force l'écriture du journal toutes les 15 s ; sans lui, WoW ne l'écrit que par paquets ou au /reload">journal muet depuis 10 min : /reload en jeu</span>}
       <Link href="/direct" className="link" style={{ marginLeft: "auto" }}>Détails →</Link>
     </div>
   );

@@ -266,19 +266,19 @@ end
 
 -- Journal de discussion (Logs/WoWChatLog.txt) : c'est ce qui permet le suivi en direct.
 -- WoW l'écrit par paquets (et toujours au /reload) : on le ferme puis le rouvre toutes les 15 s pour forcer l'écriture.
--- Les deux appels se font dans la même image : aucun message n'est perdu.
+-- On ne se fie jamais à LoggingChat() : au lancement du jeu il peut répondre « actif » alors que le fichier est fermé.
 local FLUSH_EVERY = 15
 local flusher
+local function reopen()
+  if ForeverCompagnonDB.liveOff or not LoggingChat then return end
+  LoggingChat(false)
+  -- Réouverture juste après (image suivante) : c'est la fermeture qui force l'écriture sur le disque
+  C_Timer.After(0.1, function() if not ForeverCompagnonDB.liveOff then LoggingChat(true) end end)
+end
 local function liveLogging()
   if ForeverCompagnonDB.liveOff or not LoggingChat then return end
-  if not LoggingChat() then LoggingChat(true) end
-  if not flusher and C_Timer and C_Timer.NewTicker then
-    flusher = C_Timer.NewTicker(FLUSH_EVERY, function()
-      if ForeverCompagnonDB.liveOff or not LoggingChat() then return end
-      LoggingChat(false)
-      LoggingChat(true)
-    end)
-  end
+  LoggingChat(true)
+  if not flusher and C_Timer and C_Timer.NewTicker then flusher = C_Timer.NewTicker(FLUSH_EVERY, reopen) end
 end
 
 local function rememberXp(c)
@@ -304,7 +304,9 @@ end
 
 f:SetScript("OnEvent", function(_, event, ...)
   if event == "PLAYER_ENTERING_WORLD" then
-    later("full", 3, function() saveStrings(); liveLogging(); full("login") end)
+    -- Journal rallumé tout de suite et indépendamment du reste : une erreur ailleurs ne doit pas couper le direct
+    pcall(liveLogging)
+    later("full", 3, function() pcall(liveLogging); saveStrings(); full("login") end)
   elseif event == "PLAYER_LOGOUT" then
     -- Rien à relire : à la déconnexion le jeu renvoie or, XP, métiers et sacs vides.
     -- Les événements de la session ont déjà tenu les données à jour.
@@ -360,6 +362,12 @@ SlashCmdList.FOREVERCOMPAGNON = function(msg)
     ForeverCompagnonDB.liveOff = nil
     liveLogging()
     print("|cffd9a94eForever Compagnon|r : suivi en direct activé (journal de discussion WoWChatLog.txt).")
+    return
+  elseif msg == "live" then
+    local on = LoggingChat and LoggingChat()
+    print("|cffd9a94eForever Compagnon|r : suivi en direct " .. (ForeverCompagnonDB.liveOff and "coupé (/fc live on)" or "actif")
+      .. ", journal de discussion " .. (on and "ouvert" or "fermé") .. ", écriture forcée toutes les " .. FLUSH_EVERY .. " s" .. (flusher and "" or " (pas encore démarrée)") .. ".")
+    if not ForeverCompagnonDB.liveOff then reopen() end
     return
   end
   full("manual")

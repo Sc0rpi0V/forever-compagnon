@@ -128,6 +128,16 @@ export function wowProcess(wowDir: string): { pid: number; since: number } | nul
   return null;
 }
 
+// Le jeu a-t-il le fichier journal ouvert ? (vérifié seulement quand le journal ne bouge plus : lsof coûte un peu)
+function logOpenBy(pid: number, file: string): boolean | null {
+  try {
+    const out = execFileSync("lsof", ["-p", String(pid), "-Fn"], { encoding: "utf8", timeout: 3000 });
+    return out.includes(path.basename(file));
+  } catch {
+    return null;
+  }
+}
+
 // ---------- Lecture incrémentale du journal ----------
 type Tail = { file: string; ino: number; offset: number; events: LiveEvent[]; partial: string; patKey: string };
 const g = globalThis as { __foreverTail?: Tail };
@@ -276,7 +286,11 @@ export async function getLive() {
   return {
     now: Date.now(),
     running: !!proc, pid: proc?.pid ?? null, since, manualSince: manual || null,
-    log: { exists: logExists, mtime: logMtime, active: !!(logMtime && Date.now() - logMtime < 10 * 60_000), size: logExists ? fs.statSync(file).size : 0 },
+    log: {
+      exists: logExists, mtime: logMtime, active: !!(logMtime && Date.now() - logMtime < 10 * 60_000), size: logExists ? fs.statSync(file).size : 0,
+      // Jeu lancé mais rien d'écrit depuis 2 min (ou depuis le lancement) : le fichier est-il seulement ouvert ?
+      open: proc && (!logMtime || logMtime < proc.since || Date.now() - logMtime > 2 * 60_000) ? logOpenBy(proc.pid, file) : proc ? true : null,
+    },
     addon: { at: ad ? ad.updated * 1000 : null, fileMtime: ad?.fileMtime ?? null, source: ad?.source ?? null, strings: Object.keys(strings).length },
     prices: { at: prices.at, count: prices.byId.size },
     zone: ad?.zone ? [ad.zone, ad.subzone].filter(Boolean).join(" · ") : null,

@@ -32,7 +32,7 @@ export function LiveDetails() {
             <b>{l.running ? `Session en cours depuis ${l.since ? hhmm(l.since) : "?"}` : l.since ? `Dernière session : ${fmtDate(l.since)} → ${hhmm(l.since + s.hours * 3600_000)}` : "Aucune session"}</b>
             <div className="faint">
               {s.hours ? dur(s.hours) : ""}{l.zone ? ` · ${l.zone}` : ""}
-              {l.running && !l.log.active ? " · le journal n'a rien reçu depuis 10 min (pause, ou /reload en jeu)" : ""}
+              {l.running && l.log.open === false ? "" : l.running && !l.log.active ? " · le journal n'a rien reçu depuis 10 min (pause, ou /reload en jeu)" : ""}
             </div>
           </div>
         </div>
@@ -41,6 +41,16 @@ export function LiveDetails() {
           {busy ? "…" : "⟲ Nouvelle session"}
         </button>
       </div>
+
+      {l.running && l.log.open === false && (
+        <div className="banner">
+          <div>
+            <b>Le jeu n&apos;écrit pas le journal de discussion : rien ne peut s&apos;afficher en direct</b>
+            En jeu, tape <code>/reload</code> (l&apos;addon 1.3.2 rallume le journal à chaque connexion), ou <code>/fc live</code> pour le rouvrir et voir son état.
+            Si rien ne change, vérifie que « Forever Compagnon » est coché dans la liste des addons.
+          </div>
+        </div>
+      )}
 
       <div className="kpis">
         <Kpi label="Durée" value={s.hours ? dur(s.hours) : "–"} sub={l.since ? `depuis ${hhmm(l.since)}` : ""} />
