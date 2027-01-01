@@ -145,6 +145,8 @@ export async function loadWago(): Promise<Wago | null> {
           fs.mkdirSync(DIR(), { recursive: true });
           fs.writeFileSync(file, JSON.stringify(w));
           gw.__wago = w;
+          // Un seul build gardé sur disque : on supprime les anciens (autres builds ou ancien format)
+          for (const f of fs.readdirSync(DIR())) if (f.endsWith(".json") && path.join(DIR(), f) !== file) fs.rmSync(path.join(DIR(), f), { force: true });
         }
         return gw.__wago ?? null;
       } catch (e) {
