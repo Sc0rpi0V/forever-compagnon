@@ -15,7 +15,14 @@ export const SKILL_LINE: Record<string, number> = {
   "Forge": 164, "Alchimie": 171, "Couture": 197, "Ingénierie": 202, "Enchantement": 333, "Minage": 186, "Herboristerie": 182,
 };
 
-export type WItem = { n: string; q: number; il: number; rl: number; inv: number; sell: number; buy: number };
+export type WItem = {
+  n: string; q: number; il: number; rl: number; inv: number; sell: number; buy: number;
+  c: number; s: number;      // catégorie (2 arme, 4 armure) et sous-type (1 tissu, 2 cuir, 3 mailles, 4 plaques ; 2 arc, 3 fusil…)
+  ac: number;                // classes autorisées (masque, -1 = toutes)
+  rs: number; rsr: number;   // métier et rang requis pour l'utiliser (lunettes d'ingénieur…)
+};
+// Format du cache : à incrémenter quand on ajoute des champs (force un nouveau téléchargement)
+const FORMAT = 2;
 export type WRecipe = {
   spell: number; line: number; name: string;
   min: number; lo: number; hi: number;   // rang requis, début du jaune, début du gris (vert = milieu)
@@ -60,12 +67,18 @@ function table(txt: string) {
 
 async function download(build: string): Promise<Wago> {
   const csv = (t: string) => getText(`https://wago.tools/db2/${t}/csv?build=${build}&locale=frFR`, 60000);
-  const [sparse, sla, reag, eff, names] = await Promise.all(["ItemSparse", "SkillLineAbility", "SpellReagents", "SpellEffect", "SpellName"].map(csv));
+  const [sparse, sla, reag, eff, names, item] = await Promise.all(["ItemSparse", "SkillLineAbility", "SpellReagents", "SpellEffect", "SpellName", "Item"].map(csv));
 
   const items: Record<number, WItem> = {};
   const s = table(sparse);
-  const [iId, iName, iQ, iIl, iRl, iInv, iSell, iBuy] = ["ID", "Display_lang", "OverallQualityID", "ItemLevel", "RequiredLevel", "InventoryType", "SellPrice", "BuyPrice"].map(s.idx);
-  for (const r of s.rows) items[+r[iId]] = { n: r[iName], q: +r[iQ], il: +r[iIl], rl: +r[iRl], inv: +r[iInv], sell: +r[iSell], buy: +r[iBuy] };
+  const [iId, iName, iQ, iIl, iRl, iInv, iSell, iBuy, iAc, iRs, iRsr] = ["ID", "Display_lang", "OverallQualityID", "ItemLevel", "RequiredLevel",
+    "InventoryType", "SellPrice", "BuyPrice", "AllowableClass", "RequiredSkill", "RequiredSkillRank"].map(s.idx);
+  const num = (r: string[], i: number, d = 0) => (i >= 0 && r[i] !== undefined && r[i] !== "" ? +r[i] : d);
+  for (const r of s.rows) items[+r[iId]] = { n: r[iName], q: +r[iQ], il: +r[iIl], rl: +r[iRl], inv: +r[iInv], sell: +r[iSell], buy: +r[iBuy],
+    c: -1, s: -1, ac: num(r, iAc, -1), rs: num(r, iRs), rsr: num(r, iRsr) };
+  const it = table(item);
+  const [tId, tC, tS] = ["ID", "ClassID", "SubclassID"].map(it.idx);
+  for (const r of it.rows) { const x = items[+r[tId]]; if (x) { x.c = +r[tC]; x.s = +r[tS]; } }
 
   const lines = new Set(Object.values(SKILL_LINE));
   const a = table(sla);
@@ -107,7 +120,7 @@ const gw = globalThis as { __wago?: Wago; __wagoLoading?: Promise<Wago | null> }
 
 function latestOnDisk(): Wago | null {
   try {
-    const files = fs.readdirSync(DIR()).filter((f) => f.endsWith(".json")).map((f) => path.join(DIR(), f))
+    const files = fs.readdirSync(DIR()).filter((f) => f.endsWith(`.v${FORMAT}.json`)).map((f) => path.join(DIR(), f))
       .sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs);
     return files[0] ? JSON.parse(fs.readFileSync(files[0], "utf8")) : null;
   } catch {
@@ -123,7 +136,7 @@ export async function loadWago(): Promise<Wago | null> {
     const latest = builds?.[0];
     if (latest && gw.__wago?.build === latest.version) return gw.__wago;
     if (latest) {
-      const file = path.join(DIR(), `${latest.version}.json`);
+      const file = path.join(DIR(), `${latest.version}.v${FORMAT}.json`);
       try {
         if (fs.existsSync(file)) gw.__wago = JSON.parse(fs.readFileSync(file, "utf8"));
         else {

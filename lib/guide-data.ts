@@ -69,12 +69,7 @@ export const ENDGAME_GEAR = [
   { id: 15564, slot: "Renfort d'armure", source: "Travail du cuir", note: "À poser sur chaque pièce" },
 ];
 
-// Pièces craftables en travail du cuir, triées selon le niveau du perso
-export const LW_GEAR = [2312, 2315, 2317, 5961, 4253, 4249, 2316, 5962, 5739, 4255, 4256, 5958, 4252, 7375, 7377, 7378, 7387, 7390,
-  5782, 5783, 4260, 7280, 7283, 7284, 7285, 4264, 8345, 4251, 4254, 4257, 4259, 4247, 4248, 4250, 5964,
-  8175, 8176, 8193, 8192, 8197, 8203, 8204, 8205, 8206, 8207, 8208, 8209, 8189, 8187, 8198, 8191, 8185,
-  15076, 15077, 15078, 15079, 15080, 15081, 15082, 15083, 15084, 15085, 15086, 15087, 15088, 15062, 15063, 15050];
-export const KEEP_NO_AGI = new Set([15062, 15063, 15050]); // bonus toucher / PA, utiles au chasseur
+// Les crafts d'équipement ne sont plus une liste figée : voir lib/gearcraft.ts (tous les métiers appris, données du client)
 
 // ---------- Héritage ----------
 // Annonce Blizzard, Method (9 oct. 2026), Timesaver (4 nov. 2026). 1 défi = 1 point, 65 au total, 16 dépensables par perso.

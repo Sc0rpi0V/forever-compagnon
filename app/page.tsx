@@ -61,7 +61,7 @@ export default async function Home() {
                 {s.upgrades.slice(0, 5).map((u) => (
                   <tr key={u.url + u.now}>
                     <td>{u.now ? <Badge tone="ok">maintenant</Badge> : <Badge tone="info">niv. {u.need}</Badge>}</td>
-                    <td><Item name={u.name} url={u.url} icon={u.icon} /><div className="faint">{u.slot} · {u.bonus}</div></td>
+                    <td><Item name={u.name} url={u.url} icon={u.icon} quality={u.quality} /><div className="faint">{u.slot} · {u.prof}{u.bonus ? ` · ${u.bonus}` : ""}</div></td>
                     <td className="num good">+{u.gain}</td>
                   </tr>
                 ))}
