@@ -1,7 +1,7 @@
 // Spécialisation du personnage d'après ses talents, et poids des caractéristiques qui en découlent pour choisir l'équipement.
 // Source : l'addon (talents lus en jeu, à jour au dernier /reload), sinon l'armurerie (souvent en retard de plusieurs semaines).
 // Chaque arbre a son profil ; on les mélange au prorata des points dépensés (26/5/0 ≈ profil du 1er arbre).
-import type { AddonTalentTab } from "./savedvars";
+import type { AddonTalentTab, AddonTrait } from "./savedvars";
 
 type W = Record<string, number>;
 // Pour chaque classe, les 3 arbres dans l'ordre du jeu : nom anglais (armurerie), nom français, poids des caractéristiques,
@@ -65,7 +65,47 @@ export type Spec = {
   w: W; dist: number; melee: number;            // poids mélangés au prorata des points
 };
 
-type ArmoryTalents = { active?: boolean; trees: { name: string; points: number }[] }[] | undefined;
+type ArmoryTalents = { active?: boolean; trees: { name: string; points: number; talents?: { spellId?: number }[] }[] }[] | undefined;
+
+// Talents du système moderne (client Forever) -> points par arbre, dans l'ordre du jeu.
+// Regroupement : par arbre s'il y en a plusieurs, sinon par sous-arbre, sinon par colonnes de la grille (3 panneaux côte à côte).
+// Chaque groupe est rattaché à l'arbre dont l'armurerie connaît le plus de sorts ; à défaut, ordre de gauche à droite.
+export function tabsFromTraits(cls: string | null, traits: { trees: number; list: AddonTrait[] } | undefined, armory: ArmoryTalents): AddonTalentTab[] | undefined {
+  const trees = cls ? TREES[cls] : undefined;
+  if (!trees || !traits?.list.length) return undefined;
+  const L = traits.list;
+  let groups: AddonTrait[][];
+  const byKey = (k: (t: AddonTrait) => number) => { const m = new Map<number, AddonTrait[]>(); for (const t of L) { const v = k(t); if (!m.has(v)) m.set(v, []); m.get(v)!.push(t); } return [...m.values()]; };
+  if (new Set(L.map((t) => t.tree)).size >= 2) groups = byKey((t) => t.tree);
+  else if (new Set(L.map((t) => t.sub).filter(Boolean)).size >= 2) groups = byKey((t) => t.sub);
+  else {
+    // Colonnes : on coupe aux deux plus grands écarts horizontaux
+    const xs = [...new Set(L.map((t) => t.x))].sort((a, b) => a - b);
+    const gaps = xs.slice(1).map((x, i) => ({ at: x, gap: x - xs[i] })).sort((a, b) => b.gap - a.gap).slice(0, 2).map((g) => g.at).sort((a, b) => a - b);
+    groups = [[], [], []];
+    for (const t of L) groups[t.x >= (gaps[1] ?? Infinity) ? 2 : t.x >= (gaps[0] ?? Infinity) ? 1 : 0].push(t);
+  }
+  groups.sort((a, b) => Math.min(...a.map((t) => t.x)) - Math.min(...b.map((t) => t.x)));
+  // Rattachement par les sorts connus de l'armurerie
+  const act = armory?.find((t) => t.active) ?? armory?.[0];
+  const spellTree = new Map<number, number>();
+  trees.forEach((tr, i) => { for (const tal of act?.trees.find((x) => x.name === tr.en)?.talents ?? []) if (tal.spellId) spellTree.set(tal.spellId, i); });
+  const out: AddonTalentTab[] = trees.map((tr) => ({ name: tr.fr, points: 0, list: [] }));
+  const used = new Set<number>();
+  const assign: number[] = groups.map((g) => {
+    const votes = [0, 0, 0];
+    for (const t of g) { const i = spellTree.get(t.spell); if (i != null) votes[i] += 1; }
+    const best = votes.indexOf(Math.max(...votes));
+    return votes[best] > 0 ? best : -1;
+  });
+  groups.forEach((g, gi) => {
+    let idx = assign[gi];
+    if (idx < 0 || used.has(idx)) idx = [0, 1, 2].find((i) => !used.has(i) && !assign.includes(i)) ?? [0, 1, 2].find((i) => !used.has(i)) ?? gi;
+    used.add(idx);
+    for (const t of g) { out[idx].points += t.rank; out[idx].list.push({ n: t.name, r: t.rank }); }
+  });
+  return out;
+}
 
 export function specOf(cls: string | null, addon: AddonTalentTab[] | undefined, armory: ArmoryTalents): Spec {
   const trees = cls ? TREES[cls] : undefined;

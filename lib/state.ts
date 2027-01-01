@@ -8,7 +8,7 @@ import { loadPrices } from "./prices";
 import { loadWago, SKILL_LINE, wagoBuilds } from "./wago";
 import { catalog, METAFORGE_URL, syncCatalog, type MFItem } from "./metaforge";
 import { bonusText, buildPaliers, effectiveReq, sourceText } from "./paliers";
-import { specOf } from "./talents";
+import { specOf, tabsFromTraits } from "./talents";
 import { readAddonChar, writeCheckList, type AddonChar } from "./savedvars";
 import {
   armory, armoryPage, foreverwow, news, PROF_SLUG, profGuide, SLOT_TS, srcFr, timesaver, tips, iconUrl, WH,
@@ -204,7 +204,7 @@ async function buildState(force: boolean) {
   // Remplace Timesaver / foreverwow.gg dès que le catalogue est chargé (synchronisé en arrière-plan une fois par semaine)
   const cls = classToken(ad?.class || ch?.className);
   // Spécialisation d'après les talents (addon, sinon armurerie) : elle fixe les caractéristiques recherchées
-  const spec = specOf(cls, ad?.talents, ch?.talents);
+  const spec = specOf(cls, tabsFromTraits(cls, ad?.traits, ch?.talents) ?? ad?.talents, ch?.talents);
   // Armes et armures maîtrisées (lues en jeu par l'addon 1.5.1+) : on ne propose que ce que le personnage sait porter
   const wearProfs = ad?.proficiencies?.length ? new Set(ad.proficiencies) : null;
   syncCatalog(cls);

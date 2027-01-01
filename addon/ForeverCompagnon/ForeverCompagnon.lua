@@ -347,7 +347,41 @@ end
 local function firstString(...)
   for i = 1, select("#", ...) do local v = select(i, ...); if type(v) == "string" and v ~= "" then return v end end
 end
+-- Client Forever : talents du système moderne (C_ClassTalents / C_Traits, vérifié par le diagnostic du 02/01).
+-- On note chaque talent pris (sort, rang, position dans l'arbre, arbre) : l'app regroupe ensuite par arbre
+-- (un arbre par onglet, ou colonnes de la grille si tout est dans un seul arbre).
+local function spellName(id)
+  if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
+  if GetSpellInfo then return (GetSpellInfo(id)) end
+end
+local function readTraits(c)
+  if not (C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetConfigInfo) then return false end
+  local configID = C_ClassTalents.GetActiveConfigID()
+  local info = configID and C_Traits.GetConfigInfo(configID)
+  if not info or not info.treeIDs then return false end
+  local list, total = {}, 0
+  for ti, treeID in ipairs(info.treeIDs) do
+    for _, nodeID in ipairs(C_Traits.GetTreeNodes(treeID) or {}) do
+      local ni = C_Traits.GetNodeInfo(configID, nodeID)
+      local rank = ni and (ni.ranksPurchased or ni.currentRank) or 0
+      if ni and rank > 0 then
+        local entryID = (ni.activeEntry and ni.activeEntry.entryID) or (ni.entryIDs and ni.entryIDs[1])
+        local ei = entryID and C_Traits.GetEntryInfo(configID, entryID)
+        local di = ei and ei.definitionID and C_Traits.GetDefinitionInfo(ei.definitionID)
+        local spell = di and (di.spellID or di.overriddenSpellID)
+        list[#list + 1] = { s = spell, n = spell and spellName(spell) or nil, r = rank, x = ni.posX, y = ni.posY,
+          tree = treeID, ti = ti, sub = ni.subTreeID }
+        total = total + rank
+      end
+    end
+  end
+  if total == 0 and c.traits then return true end
+  c.traits = { config = configID, trees = #info.treeIDs, total = total, list = list, t = time() }
+  return true
+end
+
 local function readTalents(c)
+  if readTraits(c) then return end
   if not GetNumTalentTabs or not GetNumTalents or not GetTalentInfo then return end
   local tabs, total = {}, 0
   for tab = 1, GetNumTalentTabs() do
@@ -454,7 +488,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     later("bank", 1, function() readBank(char()) end)
   elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" then
     later("recipes", 1, function() readRecipes(char()) end)
-  elseif event == "CHARACTER_POINTS_CHANGED" or event == "PLAYER_TALENT_UPDATE" then
+  elseif event == "CHARACTER_POINTS_CHANGED" or event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" then
     later("talents", 1, function() pcall(readTalents, char()) end)
   elseif event == "TIME_PLAYED_MSG" then
     onPlayed(char(), ...)
@@ -464,7 +498,7 @@ end)
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "CHAT_MSG_SKILL",
   "PLAYER_MONEY", "PLAYER_XP_UPDATE", "ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED",
   "QUEST_LOG_UPDATE", "UPDATE_FACTION", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "TRADE_SKILL_SHOW",
-  "TRADE_SKILL_LIST_UPDATE", "TIME_PLAYED_MSG", "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE" }) do
+  "TRADE_SKILL_LIST_UPDATE", "TIME_PLAYED_MSG", "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED" }) do
   pcall(f.RegisterEvent, f, e)
 end
 
