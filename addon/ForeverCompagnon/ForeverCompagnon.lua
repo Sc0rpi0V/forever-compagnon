@@ -269,8 +269,15 @@ end
 -- On ne se fie jamais à LoggingChat() : au lancement du jeu il peut répondre « actif » alors que le fichier est fermé.
 local FLUSH_EVERY = 15
 local flusher
+-- Journal de combat (Logs/WoWCombatLog.txt) : WoW l'écrit en continu (c'est lui que lisent les outils de logs en direct).
+-- Il ne contient ni XP ni butin, mais chaque mob tué : l'app s'en sert pour le suivi en temps réel.
+local function combatLogging()
+  if ForeverCompagnonDB.liveOff or not LoggingCombat then return end
+  if not LoggingCombat() then LoggingCombat(true) end
+end
 local function reopen()
   if ForeverCompagnonDB.liveOff or not LoggingChat then return end
+  combatLogging() -- un autre addon a pu le couper (changement de zone, instance…)
   LoggingChat(false)
   -- Réouverture juste après (image suivante) : c'est la fermeture qui force l'écriture sur le disque
   C_Timer.After(0.1, function() if not ForeverCompagnonDB.liveOff then LoggingChat(true) end end)
@@ -278,6 +285,7 @@ end
 local function liveLogging()
   if ForeverCompagnonDB.liveOff or not LoggingChat then return end
   LoggingChat(true)
+  combatLogging()
   if not flusher and C_Timer and C_Timer.NewTicker then flusher = C_Timer.NewTicker(FLUSH_EVERY, reopen) end
 end
 
@@ -356,17 +364,20 @@ SlashCmdList.FOREVERCOMPAGNON = function(msg)
   if msg == "live off" then
     ForeverCompagnonDB.liveOff = true
     if LoggingChat then LoggingChat(false) end
-    print("|cffd9a94eForever Compagnon|r : suivi en direct coupé (journal de discussion désactivé).")
+    if LoggingCombat then LoggingCombat(false) end
+    print("|cffd9a94eForever Compagnon|r : suivi en direct coupé (journaux de discussion et de combat désactivés).")
     return
   elseif msg == "live on" then
     ForeverCompagnonDB.liveOff = nil
     liveLogging()
-    print("|cffd9a94eForever Compagnon|r : suivi en direct activé (journal de discussion WoWChatLog.txt).")
+    print("|cffd9a94eForever Compagnon|r : suivi en direct activé (journaux WoWChatLog.txt et WoWCombatLog.txt).")
     return
   elseif msg == "live" then
     local on = LoggingChat and LoggingChat()
+    local combat = LoggingCombat and LoggingCombat()
     print("|cffd9a94eForever Compagnon|r : suivi en direct " .. (ForeverCompagnonDB.liveOff and "coupé (/fc live on)" or "actif")
-      .. ", journal de discussion " .. (on and "ouvert" or "fermé") .. ", écriture forcée toutes les " .. FLUSH_EVERY .. " s" .. (flusher and "" or " (pas encore démarrée)") .. ".")
+      .. ", journal de discussion " .. (on and "ouvert" or "fermé") .. ", journal de combat " .. (combat and "ouvert" or "fermé")
+      .. (flusher and "" or " (écriture forcée pas encore démarrée)") .. ".")
     if not ForeverCompagnonDB.liveOff then reopen() end
     return
   end

@@ -45,8 +45,8 @@ export function LiveDetails() {
       {l.running && l.log.open === false && (
         <div className="banner">
           <div>
-            <b>Le jeu n&apos;écrit pas le journal de discussion : rien ne peut s&apos;afficher en direct</b>
-            En jeu, tape <code>/reload</code> (l&apos;addon 1.3.2 rallume le journal à chaque connexion), ou <code>/fc live</code> pour le rouvrir et voir son état.
+            <b>Le jeu n&apos;écrit pas le journal de combat : les mobs tués ne peuvent pas s&apos;afficher en direct</b>
+            En jeu, tape <code>/reload</code> (l&apos;addon 1.3.3 allume le journal de combat à chaque connexion), ou <code>/fc live</code> pour voir l&apos;état des journaux.
             Si rien ne change, vérifie que « Forever Compagnon » est coché dans la liste des addons.
           </div>
         </div>
@@ -54,12 +54,12 @@ export function LiveDetails() {
 
       <div className="kpis">
         <Kpi label="Durée" value={s.hours ? dur(s.hours) : "–"} sub={l.since ? `depuis ${hhmm(l.since)}` : ""} />
-        <Kpi label="XP gagnée" value={fmtInt(s.xp)} sub={`${fmtInt(s.xpPerHour)} XP/h${s.levelsGained ? ` · +${s.levelsGained} niveau${s.levelsGained > 1 ? "x" : ""}` : ""}`} />
+        <Kpi label="XP gagnée" value={`${s.xpEstimated ? "≈ " : ""}${fmtInt(s.xp)}`} sub={`${fmtInt(s.xpPerHour)} XP/h${s.levelsGained ? ` · +${s.levelsGained} niveau${s.levelsGained > 1 ? "x" : ""}` : ""}${s.xpEstimated ? ` · dont ≈ ${fmtInt(s.xpEstimated)} estimées` : ""}`} />
         <Kpi label="Niveau en direct" value={c ? c.level : "–"} sub={c && c.xpMax ? <><Bar value={c.xp / c.xpMax} tone="xp" />{Math.round((c.xp / c.xpMax) * 100)} %{l.toNext ? ` · suivant ≈ ${dur(l.toNext / 3600_000)}` : ""}</> : "addon requis"} />
         <Kpi label="Gain par heure" value={money(Math.round(gainPerHour), true)} sub="or ramassé + butin au prix HV" tone={gainPerHour > 0 ? "ok" : undefined} />
         <Kpi label="Or ramassé" value={money(s.money, true)} sub={`${money(Math.round(s.moneyPerHour), true)}/h`} />
         <Kpi label="Butin" value={money(Math.round(s.lootValue), true)} sub={`${s.loot.length} objet(s) différent(s) · ${money(Math.round(s.lootPerHour), true)}/h`} />
-        <Kpi label="Mobs tués" value={fmtInt(s.kills)} sub={s.kills ? `${fmtInt(s.xpPerKill)} XP en moyenne` : ""} />
+        <Kpi label="Mobs tués" value={fmtInt(s.kills)} sub={s.kills ? `${fmtInt(s.xpPerKill)} XP en moyenne${s.killsLive ? ` · ${s.killsLive} vus en direct` : ""}` : ""} />
         <Kpi label="Quêtes rendues" value={fmtInt(s.quests)} sub={s.questXp ? `${fmtInt(s.questXp)} XP de quêtes et découvertes` : ""} />
       </div>
 
@@ -148,9 +148,10 @@ export function LiveDetails() {
       <details className="card">
         <summary>Comment marche le direct</summary>
         <p className="note" style={{ margin: 0 }}>
-          WoW n&apos;écrit les données des addons qu&apos;à la déconnexion ou au <code>/reload</code>. Pour suivre en direct, l&apos;addon active le journal de discussion du jeu
-          (<code>Logs/WoWChatLog.txt</code>) et force son écriture toutes les 15 s : XP, butin, or ramassé, points de métier, quêtes rendues. L&apos;app part de la dernière sauvegarde
-          et y ajoute ces événements. Le journal contient aussi tes conversations : l&apos;app n&apos;en lit que les messages de jeu et n&apos;enregistre que les résumés de session.
+          WoW n&apos;écrit les données des addons qu&apos;à la déconnexion ou au <code>/reload</code>, et le journal de discussion (<code>Logs/WoWChatLog.txt</code> : XP exacte, butin,
+          or ramassé, points de métier, quêtes) au même moment. En revanche il écrit le <b>journal de combat</b> (<code>Logs/WoWCombatLog.txt</code>) en continu : l&apos;addon
+          l&apos;allume, et l&apos;app y voit chaque mob tué par toi ou ton familier, en direct, avec une XP estimée d&apos;après l&apos;XP habituelle de ce mob.
+          Au prochain <code>/reload</code>, l&apos;estimation est remplacée par l&apos;XP exacte, le butin et l&apos;or. Le journal contient aussi tes conversations : l&apos;app n&apos;en lit que les messages de jeu et n&apos;enregistre que les résumés de session.
           Pour le couper : <code>/fc live off</code>. Ce que le journal ne voit pas (achats, ventes, équipement, sacs) se met à jour au prochain <code>/reload</code>.
           {l.addon.strings ? ` Textes du jeu lus depuis l'addon (${l.addon.strings}).` : " Textes du jeu : valeurs par défaut en attendant la sauvegarde de l'addon."}
         </p>

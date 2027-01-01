@@ -41,7 +41,9 @@ const DEFAULTS: Record<string, string[]> = {
 };
 
 type Kind = "loot" | "create" | "money" | "xp" | "skill" | "quest";
-export type LiveEvent = { t: number; kind: Kind; text: string; item?: string; itemId?: number; n?: number; xp?: number; money?: number; mob?: string; skill?: string; rank?: number };
+export type LiveEvent = { t: number; kind: Kind; text: string; item?: string; itemId?: number; n?: number; xp?: number; money?: number; mob?: string; skill?: string; rank?: number;
+  est?: boolean; // XP estimée (mob vu dans le journal de combat, pas encore dans le journal de discussion)
+};
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -178,6 +180,70 @@ function readTail(file: string, p: Pat, patKey: string): LiveEvent[] {
   return tail.events;
 }
 
+// ---------- Journal de combat : mobs tués en temps réel ----------
+// WoW l'écrit en continu (contrairement au journal de discussion, écrit au /reload). Un mob compte comme tué par toi
+// s'il meurt après avoir été touché par toi ou ton familier (drapeau « à moi » du journal de combat).
+type CTail = { file: string; ino: number; offset: number; partial: string; kills: { t: number; mob: string }[]; tagged: Map<string, number> };
+const gc = globalThis as { __foreverCombat?: CTail };
+const COMBAT_BACK = 4 * 1024 * 1024;
+const MINE = 0x1; // COMBATLOG_OBJECT_AFFILIATION_MINE
+
+// Découpe les premiers champs d'une ligne du journal de combat (noms entre guillemets)
+function fields(s: string, max: number) {
+  const out: string[] = [];
+  let i = 0;
+  while (i < s.length && out.length < max) {
+    if (s[i] === '"') { const e = s.indexOf('"', i + 1); out.push(s.slice(i + 1, e < 0 ? s.length : e)); i = (e < 0 ? s.length : e) + 2; }
+    else { const e = s.indexOf(",", i); out.push(s.slice(i, e < 0 ? s.length : e)); i = e < 0 ? s.length : e + 1; }
+  }
+  return out;
+}
+
+export function readCombat(file: string): { t: number; mob: string }[] {
+  let st: fs.Stats;
+  try { st = fs.statSync(file); } catch { gc.__foreverCombat = undefined; return []; }
+  let c = gc.__foreverCombat;
+  if (!c || c.file !== file || c.ino !== st.ino || st.size < c.offset) {
+    c = { file, ino: st.ino, offset: Math.max(0, st.size - COMBAT_BACK), partial: "", kills: [], tagged: new Map() };
+    gc.__foreverCombat = c;
+  }
+  if (st.size > c.offset) {
+    const fd = fs.openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(st.size - c.offset);
+      fs.readSync(fd, buf, 0, buf.length, c.offset);
+      c.offset = st.size;
+      const lines = (c.partial + buf.toString("utf8")).split(/\r?\n/);
+      c.partial = lines.pop() ?? "";
+      const now = Date.now();
+      for (const line of lines) {
+        // "1/1/2027 18:01:02.1234-0  UNIT_DIED,…" (ou "1/1 18:01:02.123  …" selon le client)
+        const m = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))? (\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:[-+]\d+)?\s+([A-Z_]+),(.*)$/.exec(line);
+        if (!m) continue;
+        const ev = m[8];
+        if (!(ev === "UNIT_DIED" || ev === "PARTY_KILL" || ev.endsWith("_DAMAGE") || ev === "SWING_DAMAGE")) continue;
+        const f = fields(m[9], 8); // source GUID, nom, drapeaux, drapeaux raid, cible GUID, nom, drapeaux, drapeaux raid
+        const dst = f[4] ?? "";
+        if (!dst.startsWith("Creature-") && !dst.startsWith("Vehicle-")) continue;
+        const y = m[3] ? +m[3] : new Date().getFullYear();
+        let t = new Date(y, +m[1] - 1, +m[2], +m[4], +m[5], +m[6], +((m[7] ?? "0").slice(0, 3).padEnd(3, "0"))).getTime();
+        if (!m[3] && t > now + 86400_000) t = new Date(y - 1, +m[1] - 1, +m[2], +m[4], +m[5], +m[6]).getTime();
+        const mine = (parseInt(f[2] ?? "0", 16) & MINE) !== 0;
+        if (ev === "PARTY_KILL" ? mine : ev === "UNIT_DIED" && c.tagged.has(dst)) {
+          if (c.tagged.get(dst) !== -1) c.kills.push({ t, mob: f[5] ?? "?" });
+          c.tagged.set(dst, -1); // déjà compté (PARTY_KILL puis UNIT_DIED pour le même mob)
+        } else if (mine && ev !== "UNIT_DIED" && c.tagged.get(dst) !== -1) c.tagged.set(dst, t);
+      }
+      // Ménage : cibles touchées il y a plus de 10 min
+      for (const [k, v] of c.tagged) if (v === -1 || now - v > 10 * 60_000) c.tagged.delete(k);
+      if (c.kills.length > 20000) c.kills = c.kills.slice(-10000);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  return c.kills;
+}
+
 // Noms d'objets -> id et prix marchand, d'après les infobulles Wowhead déjà en cache
 let tipIndex: { at: number; byName: Map<string, number>; sell: Map<number, number> } | null = null;
 function tipsIndex() {
@@ -200,8 +266,26 @@ export async function getLive() {
   const patKey = JSON.stringify(strings);
   const file = path.join(cfg.wowDir, "Logs", "WoWChatLog.txt");
   const logExists = fs.existsSync(file);
-  const events = logExists ? readTail(file, patterns(strings), patKey) : [];
-  const logMtime = logExists ? fs.statSync(file).mtimeMs : null;
+  const chatEvents = logExists ? readTail(file, patterns(strings), patKey) : [];
+  const chatMtime = logExists ? fs.statSync(file).mtimeMs : null;
+
+  // Journal de combat : mobs tués en temps réel. Ceux qui sont plus récents que le journal de discussion
+  // (écrit seulement au /reload) deviennent des gains d'XP estimés d'après l'XP habituelle de chaque mob.
+  const combatFile = path.join(cfg.wowDir, "Logs", "WoWCombatLog.txt");
+  const combatExists = fs.existsSync(combatFile);
+  const combatKills = combatExists ? readCombat(combatFile) : [];
+  const combatMtime = combatExists ? fs.statSync(combatFile).mtimeMs : null;
+  const lastChatT = chatEvents.length ? chatEvents[chatEvents.length - 1].t : 0;
+  const mobXp = new Map<string, number>();
+  let sumXp = 0, nXp = 0;
+  for (const e of chatEvents) if (e.kind === "xp" && e.mob && e.xp) { mobXp.set(e.mob, e.xp); sumXp += e.xp; nXp++; }
+  const avgXp = nXp ? Math.round(sumXp / nXp) : 0;
+  const estimated: LiveEvent[] = combatKills.filter((k) => k.t > lastChatT + 1000).map((k) => {
+    const xpE = mobXp.get(k.mob) ?? avgXp;
+    return { t: k.t, kind: "xp", text: `${k.mob} meurt (≈ ${xpE} XP estimés, confirmés au prochain /reload)`, mob: k.mob, xp: xpE, est: true };
+  });
+  const events = estimated.length ? [...chatEvents, ...estimated].sort((a, b) => a.t - b.t) : chatEvents;
+  const logMtime = Math.max(chatMtime ?? 0, combatMtime ?? 0) || null;
 
   // Session : elle commence au lancement du jeu, après une pause de plus de 20 min (déconnexion, AFK)
   // ou quand on clique « Nouvelle session ». Seules ses données sont affichées ; les précédentes sont résumées en base.
@@ -233,9 +317,11 @@ export async function getLive() {
   const buckets = new Map<number, { xp: number; gold: number }>();
   const bucket = (t: number) => { const k = since ? Math.floor((t - since) / BUCKET) : 0; const b = buckets.get(k) ?? { xp: 0, gold: 0 }; buckets.set(k, b); return b; };
   const gainPts: [number, number][] = [];
+  let xpEstimated = 0, killsLive = 0;
   for (const e of sess) {
     if (e.kind === "xp") {
       xp += e.xp ?? 0;
+      if (e.est) { xpEstimated += e.xp ?? 0; killsLive++; }
       bucket(e.t).xp += e.xp ?? 0;
       if (e.mob) { kills++; const m = mobs.get(e.mob) ?? { n: 0, xp: 0 }; m.n++; m.xp += e.xp ?? 0; mobs.set(e.mob, m); } else questXp += e.xp ?? 0;
     }
@@ -262,7 +348,7 @@ export async function getLive() {
   const nBuckets = since ? Math.max(1, Math.ceil((end - since) / BUCKET)) : 0;
 
   const session = {
-    hours, xp, kills, money, quests, lootValue, questXp, levelsGained,
+    hours, xp, kills, money, quests, lootValue, questXp, levelsGained, xpEstimated, killsLive,
     xpPerHour, moneyPerHour: hours ? money / hours : 0, lootPerHour: hours ? lootValue / hours : 0,
     xpPerKill: kills ? (xp - questXp) / kills : 0,
     skills: Object.entries(skills).map(([name, v]) => ({ name, ...v })), loot: lootList.slice(0, 40),
@@ -282,14 +368,17 @@ export async function getLive() {
   if (since && sess.length) saveSession(since, end, !!proc, session);
   // Jeu fermé et journal volumineux : la session est déjà résumée, on vide le journal pour garder l'app légère
   if (!proc && logExists && fs.statSync(file).size > LOG_MAX) { fs.truncateSync(file, 0); g.__foreverTail = undefined; }
+  if (!proc && combatExists && fs.statSync(combatFile).size > COMBAT_MAX) { fs.truncateSync(combatFile, 0); gc.__foreverCombat = undefined; }
 
   return {
     now: Date.now(),
     running: !!proc, pid: proc?.pid ?? null, since, manualSince: manual || null,
     log: {
-      exists: logExists, mtime: logMtime, active: !!(logMtime && Date.now() - logMtime < 10 * 60_000), size: logExists ? fs.statSync(file).size : 0,
-      // Jeu lancé mais rien d'écrit depuis 2 min (ou depuis le lancement) : le fichier est-il seulement ouvert ?
-      open: proc && (!logMtime || logMtime < proc.since || Date.now() - logMtime > 2 * 60_000) ? logOpenBy(proc.pid, file) : proc ? true : null,
+      exists: logExists, mtime: logMtime, active: !!(logMtime && Date.now() - logMtime < 10 * 60_000),
+      size: (logExists ? fs.statSync(file).size : 0) + (combatExists ? fs.statSync(combatFile).size : 0),
+      combat: combatExists, combatMtime,
+      // Jeu lancé mais rien d'écrit depuis 2 min (ou depuis le lancement) : le journal de combat est-il seulement ouvert ?
+      open: proc && (!combatMtime || combatMtime < proc.since || Date.now() - combatMtime > 2 * 60_000) ? logOpenBy(proc.pid, combatFile) : proc ? true : null,
     },
     addon: { at: ad ? ad.updated * 1000 : null, fileMtime: ad?.fileMtime ?? null, source: ad?.source ?? null, strings: Object.keys(strings).length },
     prices: { at: prices.at, count: prices.byId.size },
@@ -300,7 +389,8 @@ export async function getLive() {
 
 // ---------- Historique des sessions ----------
 const SESSION_GAP = 20 * 60_000;      // une pause plus longue démarre une nouvelle session
-const LOG_MAX = 5 * 1024 * 1024;      // au-delà, le journal est vidé quand le jeu est fermé
+const LOG_MAX = 5 * 1024 * 1024;      // au-delà, le journal de discussion est vidé quand le jeu est fermé
+const COMBAT_MAX = 20 * 1024 * 1024;  // idem pour le journal de combat (bien plus bavard)
 type SessionSummary = ReturnType<typeof summarize>;
 function summarize(s: { hours: number; xp: number; kills: number; money: number; quests: number; lootValue: number; levelsGained: number;
   loot: { name: string; n: number; value: number }[]; mobs: { name: string; n: number; xp: number }[]; skills: { name: string; from: number; to: number }[] }) {
