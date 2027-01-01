@@ -23,6 +23,7 @@ export type AddonChar = {
   strings: Record<string, string>;        // textes localisés du jeu (pour lire WoWChatLog.txt)
   gameItems: Record<number, GameItem>;    // objets vérifiés en jeu par l'addon (nom français exact ou introuvable)
   talents?: AddonTalentTab[];             // arbres de talents dans l'ordre du jeu (points et talents pris)
+  proficiencies?: string[];               // armes et armures maîtrisées (bow, gun, mail, staff…), lues en jeu
   updated: number;     // secondes (horloge du jeu)
   fileMtime: number;   // ms : date d'écriture du fichier par WoW
   source: "addon" | "naowh";
@@ -117,7 +118,9 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
           xpByLevel: counts(c.xpByLevel),
           strings: Object.fromEntries(Object.entries((db?.strings as LuaTable) || {}).filter(([, v]) => typeof v === "string")) as Record<string, string>,
           gameItems: gameItemsOf(db?.items),
-          talents: c.talents ? list<LuaTable>(c.talents).map((t) => ({ name: s(t?.name), points: n(t?.points),
+          proficiencies: c.proficiencies && typeof c.proficiencies === "object"
+            ? Object.entries(c.proficiencies as LuaTable).filter(([, v]) => v === true).map(([k]) => k) : undefined,
+          talents: c.talents ?list<LuaTable>(c.talents).map((t) => ({ name: s(t?.name), points: n(t?.points),
             list: list<LuaTable>(t?.list).map((x) => ({ n: s(x?.n), r: n(x?.r) })) })) : undefined,
           updated: n(c.updated), fileMtime: mtime, source: "addon",
         };

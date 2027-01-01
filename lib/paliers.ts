@@ -63,9 +63,31 @@ export function effectiveReq(it: MFItem, clientReq?: number) {
   return Math.max(1, Math.min(60, it.il - 5));
 }
 
+// Sous-types d'objets -> maîtrise en jeu (clés écrites par l'addon, lues via les sorts de maîtrise)
+export const WEAPON_PROF: Record<number, string> = { 0: "axe1", 1: "axe2", 2: "bow", 3: "gun", 4: "mace1", 5: "mace2", 6: "polearm",
+  7: "sword1", 8: "sword2", 10: "staff", 13: "fist", 15: "dagger", 16: "thrown", 18: "crossbow", 19: "wand" };
+export const ARMOR_PROF: Record<number, string> = { 1: "cloth", 2: "leather", 3: "mail", 4: "plate", 6: "shield" };
+
+// Peut-on porter cet objet ? Avec les maîtrises lues en jeu : seulement ce que le personnage sait porter
+// (une armure que la classe apprend à un niveau pas encore atteint reste possible pour les paliers à venir, ex. mailles au 40).
+// Sans elles : règles générales de la classe.
+export function canWear(it: { weapon: boolean; sub: number; inv: number }, cls: string, cap: number, level: number, profs?: Set<string> | null) {
+  if (it.weapon) {
+    if (profs) return !!WEAPON_PROF[it.sub] && profs.has(WEAPON_PROF[it.sub]);
+    const ok = [15, 26, 25].includes(it.inv) ? RANGED_OK[cls] : it.inv === 17 ? TWOH_OK[cls] : null;
+    return !ok || ok.includes(it.sub);
+  }
+  if (it.sub === 0 || [2, 11, 12, 16].includes(it.inv)) return true; // cou, anneau, bijou, cape, divers
+  const lvl = armorMinLevel(cls, it.sub);
+  if (profs && ARMOR_PROF[it.sub] && profs.has(ARMOR_PROF[it.sub])) return true;
+  if (lvl == null || lvl > cap) return false;
+  return !profs || lvl > level; // maîtrises connues : seulement une armure pas encore apprenable à ton niveau
+}
+
 export type PalPick = { it: MFItem; slot: PalSlot; idx: number };
 // spec : poids issus des talents (lib/talents.ts) ; sans talents connus, profil par défaut de la classe
-export function buildPaliers(items: MFItem[], cls: string, brackets: number[], isMissing: (id: number) => boolean, spec?: Wt | null) {
+export function buildPaliers(items: MFItem[], cls: string, brackets: number[], isMissing: (id: number) => boolean, spec?: Wt | null,
+  profs?: Set<string> | null, level = 60) {
   const w: Wt = spec && Object.keys(spec.w).length ? spec : { w: PVE[cls] ?? PVE.HUNTER, dist: cls === "HUNTER" ? 10 : 2, melee: cls === "HUNTER" ? 1.5 : 8 };
   const out: { level: number; rows: { slot: PalSlot; idx: number; pve: MFItem | null; pvp: MFItem | null }[] }[] = [];
   for (const b of brackets) {
@@ -76,11 +98,12 @@ export function buildPaliers(items: MFItem[], cls: string, brackets: number[], i
       if (it.src.kind === "drop" && RAID_BOSSES.test(it.src.name ?? "")) return false;
       if (it.q >= 4 && (!it.src.kind || it.src.kind === "vendor")) return false; // épique sans source ou vendu : raid, boss mondial, rang JcP
       if (PVP_RANK.test(it.name)) return false;
-      if (it.weapon) {
+      if (it.weapon && !profs) {
+        // Sans maîtrises connues, on garde aussi le filtre d'armes de la classe
         const ok = [15, 26, 25].includes(it.inv) ? RANGED_OK[cls] : it.inv === 17 ? TWOH_OK[cls] : null;
         if (ok && !ok.includes(it.sub)) return false;
-      } else { const lvl = armorMinLevel(cls, it.sub); if (lvl == null || lvl > cap) return false; }
-      return true;
+      }
+      return canWear(it, cls, cap, level, profs);
     });
     const rows: (typeof out)[number]["rows"] = [];
     for (const slot of SLOTS) {

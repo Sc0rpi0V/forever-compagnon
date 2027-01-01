@@ -5,6 +5,7 @@ import type { Price } from "./prices";
 import { unitPrice } from "./levelplan";
 import { iconUrl, tips, WH, type Tip } from "./sources";
 import { learnAt, SKILL_LINE, type Wago, type WItem } from "./wago";
+import { canWear } from "./paliers";
 
 // InventoryType -> emplacement(s) de l'armurerie
 const INV_SLOT: Record<number, string[]> = {
@@ -84,8 +85,9 @@ export async function gearCrafts(opts: {
   // Vérification en jeu (addon) : objet introuvable, nom exact, et signalement des objets proposés pour les faire vérifier
   game?: { missing: (id: number) => boolean; name: (id: number) => string | undefined; checked: (id: number) => void };
   weights?: Record<string, number>;   // poids des caractéristiques selon les talents (lib/talents.ts)
+  wearProfs?: Set<string> | null;     // armes et armures maîtrisées (addon)
 }): Promise<GearCraftGroup[]> {
-  const { w, cls, level, prices, profs, known, equipped, game, weights } = opts;
+  const { w, cls, level, prices, profs, known, equipped, game, weights, wearProfs } = opts;
   if (!cls) return [];
   const groups: GearCraftGroup[] = [];
   for (const p of profs) {
@@ -101,6 +103,8 @@ export async function gearCrafts(opts: {
       if (!wi || !slots || wi.q < 1) continue;
       const wear = wearable(wi, cls, level);
       if (!wear.ok) continue;
+      // Maîtrises lues en jeu : arme ou armure que le personnage ne sait pas porter -> écartée
+      if (wearProfs && !canWear({ weapon: wi.c === 2, sub: wi.s, inv: wi.inv }, cls, level + 5, level, wearProfs)) continue;
       if (wi.rs && wi.rs !== line && !profs.some((x) => SKILL_LINE[x.name] === wi.rs)) continue; // métier requis pour le porter
       const need = Math.max(wi.rl, wear.minLevel);
       if (need > level + 5) continue;

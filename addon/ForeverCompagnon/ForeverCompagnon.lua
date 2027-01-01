@@ -367,9 +367,62 @@ local function readTalents(c)
   c.talents = tabs
 end
 
+-- ---------- Diagnostic des fonctions de talents ----------
+-- Le client Forever mélange fonctions Classic et modernes : on note ce qui existe et ce que le jeu répond,
+-- pour que l'app sache lire les talents (ForeverCompagnonDB.probe, lu par l'app après /reload).
+local function dump(...)
+  local out = {}
+  for i = 1, math.min(select("#", ...), 12) do local v = select(i, ...); out[i] = tostring(v) end
+  return table.concat(out, " | ")
+end
+local function probe()
+  local p = { t = time() }
+  for _, fn in ipairs({ "GetNumTalentTabs", "GetTalentTabInfo", "GetNumTalents", "GetTalentInfo", "GetActiveTalentGroup",
+    "GetSpecialization", "GetSpecializationInfo", "UnitCharacterPoints", "GetUnspentTalentPoints", "IsPlayerSpell", "IsSpellKnown" }) do
+    p[fn] = _G[fn] ~= nil
+  end
+  for _, ns in ipairs({ "C_ClassTalents", "C_Traits", "C_SpecializationInfo", "C_Talent", "C_TalentTree" }) do
+    if type(_G[ns]) == "table" then
+      local names = {}
+      for k in pairs(_G[ns]) do names[#names + 1] = k end
+      table.sort(names)
+      p[ns] = table.concat(names, ",")
+    end
+  end
+  local function try(key, f, ...) local r = { pcall(f, ...) }; p[key] = (r[1] and "ok: " or "err: ") .. dump(select(2, unpack(r))) end
+  if GetNumTalentTabs then try("tabs", GetNumTalentTabs) end
+  if GetTalentTabInfo then try("tab1", GetTalentTabInfo, 1); try("tab1b", GetTalentTabInfo, 1, false, false, 1) end
+  if GetNumTalents then try("n1", GetNumTalents, 1) end
+  if GetTalentInfo then try("t11", GetTalentInfo, 1, 1); try("t11b", GetTalentInfo, 1, 1, false, false, 1) end
+  if UnitCharacterPoints then try("cp", UnitCharacterPoints, "player") end
+  if GetSpecialization then try("spec", GetSpecialization) end
+  if C_SpecializationInfo and C_SpecializationInfo.GetSpecialization then try("spec2", C_SpecializationInfo.GetSpecialization) end
+  ForeverCompagnonDB.probe = p
+end
+
+-- ---------- Armes et armures maîtrisées ----------
+-- Sorts de maîtrise (identiques sur tous les clients) : l'app ne propose que ce que le personnage sait porter.
+local PROFICIENCY = {
+  bow = 264, gun = 266, crossbow = 5011, thrown = 2567, wand = 5009,
+  axe1 = 196, axe2 = 197, mace1 = 198, mace2 = 199, polearm = 200, sword1 = 201, sword2 = 202,
+  staff = 227, dagger = 1180, fist = 15590,
+  cloth = 9078, leather = 9077, mail = 8737, plate = 750, shield = 9116,
+}
+local function readProficiencies(c)
+  local known = IsPlayerSpell or IsSpellKnown
+  if not known then return end
+  local out, n = {}, 0
+  for k, id in pairs(PROFICIENCY) do
+    local ok, v = pcall(known, id)
+    if ok and v then out[k] = true; n = n + 1 end
+  end
+  if n > 0 then c.proficiencies = out end -- lecture vide (chargement) : on garde la précédente
+end
+
 local function full(reason)
   local c = char()
-  readCore(c); readSkills(c); readGear(c); readInventory(c); readQuests(c); readReps(c); pcall(readTalents, c)
+  readCore(c); readSkills(c); readGear(c); readInventory(c); readQuests(c); readReps(c)
+  pcall(readTalents, c); pcall(readProficiencies, c); pcall(probe)
   rememberXp(c)
   pushHistory(c, reason)
 end

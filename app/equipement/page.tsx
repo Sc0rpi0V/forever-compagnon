@@ -18,7 +18,16 @@ function C({ c }: { c: Cell | null }) {
 
 // Où en est la vérification en jeu des objets proposés
 // Spécialisation utilisée pour choisir l'équipement (talents lus par l'addon, sinon par l'armurerie)
-type SpecInfo = { source: "addon" | "armory" | "none"; label: string; main: string | null; trees: { name: string; points: number }[]; addonAt: number | null };
+type SpecInfo = { source: "addon" | "armory" | "none"; label: string; main: string | null; trees: { name: string; points: number }[]; addonAt: number | null; wear: string[] | null };
+const WEAR_FR: Record<string, string> = { bow: "arcs", gun: "fusils", crossbow: "arbalètes", thrown: "armes de jet", wand: "baguettes", axe1: "haches",
+  axe2: "haches à deux mains", mace1: "masses", mace2: "masses à deux mains", polearm: "armes d'hast", sword1: "épées", sword2: "épées à deux mains",
+  staff: "bâtons", dagger: "dagues", fist: "armes de pugilat", cloth: "tissu", leather: "cuir", mail: "mailles", plate: "plaques", shield: "boucliers" };
+const WEAR_ORDER = Object.keys(WEAR_FR);
+function WearNote({ wear }: { wear: string[] | null }) {
+  if (!wear) return <p className="note">Armes et armures : règles générales de ta classe. Fais <code>/reload</code> en jeu pour que l&apos;addon lise celles que ton personnage sait vraiment porter.</p>;
+  return <p className="note"><b>Seulement ce que tu sais porter</b> : {[...wear].sort((a, b) => WEAR_ORDER.indexOf(a) - WEAR_ORDER.indexOf(b)).map((k) => WEAR_FR[k] ?? k).join(", ")}.
+    Une arme apprise chez un maître d&apos;armes apparaîtra après un <code>/reload</code>.</p>;
+}
 function SpecNote({ spec }: { spec: SpecInfo }) {
   if (spec.source === "none") return (
     <div className="banner info"><div>
@@ -108,6 +117,7 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
       {tab === "crafts" && (
         <div className="stack">
           <SpecNote spec={s.spec} />
+          <WearNote wear={s.spec.wear} />
           <p className="note">
             Pour chacun de tes métiers de fabrication, les objets que tu peux crafter et qui améliorent un emplacement : portables par ta classe, à ton niveau
             (ou dans les 5 prochains), comparés à ce que tu portes. Chaque objet est vérifié dans les données du client WoW Forever (wago.tools) <b>et</b> sur Wowhead Forever :
@@ -148,6 +158,7 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
         <>
           <CheckNote k={s.itemCheck} />
           <SpecNote spec={s.spec} />
+          <WearNote wear={s.spec.wear} />
           {s.paliersSource.kind === "metaforge" ? (
             <p className="note">
               Objets de WoW Forever issus de la base <a className="link" href={s.paliersSource.url} target="_blank" rel="noopener">MetaForge</a> ({s.paliersSource.items.toLocaleString("fr-FR")} objets

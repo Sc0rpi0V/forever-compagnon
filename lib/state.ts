@@ -205,6 +205,8 @@ async function buildState(force: boolean) {
   const cls = classToken(ad?.class || ch?.className);
   // Spécialisation d'après les talents (addon, sinon armurerie) : elle fixe les caractéristiques recherchées
   const spec = specOf(cls, ad?.talents, ch?.talents);
+  // Armes et armures maîtrisées (lues en jeu par l'addon 1.5.1+) : on ne propose que ce que le personnage sait porter
+  const wearProfs = ad?.proficiencies?.length ? new Set(ad.proficiencies) : null;
   syncCatalog(cls);
   const mf = catalog(cls);
   let palierSource: "metaforge" | "timesaver" = "timesaver";
@@ -219,7 +221,7 @@ async function buildState(force: boolean) {
     paliers.length = 0;
     // Niveau requis corrigé (manquant chez MetaForge pour ~18 % des objets) : données du client, sinon estimation
     const mfItems = mf.items.map((it) => ({ ...it, req: effectiveReq(it, witem(it.id)?.rl) }));
-    for (const p of buildPaliers(mfItems, cls ?? "HUNTER", brackets, missing, spec)) {
+    for (const p of buildPaliers(mfItems, cls ?? "HUNTER", brackets, missing, spec, wearProfs, lv0)) {
       const b = p.level;
       paliers.push({ level: b, label: b === 61 ? "Pré-raid 60" : `Niveau ${b}`,
         current: b < 61 ? b <= lv0 && lv0 < b + 5 : lv0 >= 60, next: b < 61 ? b > lv0 && b - 5 <= lv0 : false,
@@ -307,7 +309,7 @@ async function buildState(force: boolean) {
       known: Object.fromEntries(craftList.map((p) => [p.name, ad?.recipes?.[p.name] ? new Set(ad.recipes[p.name].list.map((r) => r.id)) : null])),
       equipped: Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, { ilvl: v.ilvl, name: v.name }])),
       game: { missing, name: (id) => game[id]?.name, checked: (id) => proposed.add(id) },
-      weights: spec.source !== "none" ? spec.w : undefined,
+      weights: spec.source !== "none" ? spec.w : undefined, wearProfs,
     });
   } catch (e) {
     console.error("[forever] crafts d'équipement :", e);
@@ -440,7 +442,7 @@ async function buildState(force: boolean) {
       verified: !!game[x.id]?.name, missing: missing(x.id) })),
     guides: G.GUIDES,
     itemCheck: { proposed: proposed.size, verified: verifiedCount, missing: missingCount, pending: checkPending, addon: ad?.source === "addon" },
-    spec: { source: spec.source, label: spec.label, main: spec.main, trees: spec.trees, addonAt: ad?.talents ? ad.updated * 1000 : null },
+    spec: { source: spec.source, label: spec.label, main: spec.main, trees: spec.trees, addonAt: ad?.talents ? ad.updated * 1000 : null, wear: wearProfs ? [...wearProfs] : null },
     paliersSource: { kind: palierSource, url: METAFORGE_URL, pages: mf.pages, have: mf.have, syncing: mf.syncing, error: mf.error, items: mf.items.length },
     game: { build: w?.build ?? null, date: w?.date ?? null, builds: (await wagoBuilds()).value ?? [], items: w ? Object.keys(w.items).length : 0, recipes: w?.recipes.length ?? 0 },
     errors: { ts: [tsBm, tsMm, tsSv].map((r) => r.error).filter(Boolean), fw: fwRes.map((r) => r.error).filter(Boolean) },
