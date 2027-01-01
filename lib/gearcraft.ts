@@ -39,6 +39,7 @@ export type GearCraft = {
   ilvl: number; req: number; gain: number; bonus: string; current: string;
   spell: number; recipe: string; known: boolean; rank: number; skillNeeded: number; canLearn: boolean; now: boolean;
   cost: number | null; unknownPrice: boolean;
+  verified: boolean;   // nom et existence confirmés en jeu par l'addon
 };
 export type GearCraftGroup = { prof: string; rank: number; items: GearCraft[]; checked: number; rejected: number };
 
@@ -73,8 +74,10 @@ export async function gearCrafts(opts: {
   profs: { name: string; rank: number }[];
   known: Record<string, Set<number> | null>;   // recettes apprises par métier (addon), null si inconnues
   equipped: Record<string, { ilvl: number | null; name: string }>;
+  // Vérification en jeu (addon) : objet introuvable, nom exact, et signalement des objets proposés pour les faire vérifier
+  game?: { missing: (id: number) => boolean; name: (id: number) => string | undefined; checked: (id: number) => void };
 }): Promise<GearCraftGroup[]> {
-  const { w, cls, level, prices, profs, known, equipped } = opts;
+  const { w, cls, level, prices, profs, known, equipped, game } = opts;
   if (!cls) return [];
   const groups: GearCraftGroup[] = [];
   for (const p of profs) {
@@ -110,6 +113,7 @@ export async function gearCrafts(opts: {
     for (const c of top) {
       const t = info[c.r.item!];
       if (!t || !t.name || t.err) { rejected++; continue; } // absent de Wowhead Forever : pas proposé
+      if (game?.missing(c.r.item!)) { rejected++; continue; } // introuvable en jeu (vérifié par l'addon)
       if (!t.hunterOk && cls === "HUNTER") { rejected++; continue; }
       // Caractéristiques surtout inutiles pour la classe (ex. Intelligence + Esprit pour un chasseur) : écarté
       const total = statTotal(t);
@@ -118,7 +122,8 @@ export async function gearCrafts(opts: {
       for (const m of c.r.mats) { const up = unitPrice(w, prices, m.id); if (up.price == null) unknownPrice = true; else cost += up.price * m.n; }
       const skillNeeded = learnAt(c.r);
       items.push({
-        prof: p.name, slot: SLOT_FR[c.slotKey] ?? c.slotKey, slotKey: c.slotKey, item: c.r.item!, name: c.wi.n || t.name.replace(/^\[|\]$/g, ""),
+        prof: p.name, slot: SLOT_FR[c.slotKey] ?? c.slotKey, slotKey: c.slotKey, item: c.r.item!,
+        name: game?.name(c.r.item!) || c.wi.n || t.name.replace(/^\[|\]$/g, ""), verified: !!game?.name(c.r.item!),
         url: `${WH}item=${c.r.item}`, icon: iconUrl(t.icon, "medium"), quality: QUAL[c.wi.q] ?? "COMMON",
         ilvl: c.wi.il, req: c.need, gain: c.gain,
         bonus: [t.dps ? `${t.dps.toFixed(1).replace(".", ",")} DPS` : "", ...t.bonus].filter(Boolean).join(", "), current: c.cur,
@@ -131,6 +136,7 @@ export async function gearCrafts(opts: {
     items.sort((a, b) => Number(b.now) - Number(a.now) || Number(b.known) - Number(a.known) || b.gain - a.gain);
     const seen = new Set<string>();
     const best = items.filter((x) => { const k = `${x.slot}|${x.now}`; if (seen.has(k)) return false; seen.add(k); return true; });
+    for (const x of best) game?.checked(x.item); // à faire vérifier en jeu
     groups.push({ prof: p.name, rank: p.rank, items: best, checked: top.length, rejected });
   }
   return groups;

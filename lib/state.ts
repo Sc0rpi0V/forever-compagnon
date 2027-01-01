@@ -6,7 +6,7 @@ import { classToken, gearCrafts, type GearCraftGroup } from "./gearcraft";
 import { levelPlan, recipesNow, type PlanStep, type RecipeNow } from "./levelplan";
 import { loadPrices } from "./prices";
 import { loadWago, SKILL_LINE, wagoBuilds } from "./wago";
-import { readAddonChar, type AddonChar } from "./savedvars";
+import { readAddonChar, writeCheckList, type AddonChar } from "./savedvars";
 import {
   armory, armoryPage, foreverwow, news, PROF_SLUG, profGuide, SLOT_TS, srcFr, timesaver, tips, iconUrl, WH,
   type Armory, type FwRow, type ProfStep, type Tip, type TsRow,
@@ -27,7 +27,9 @@ const ARM_KEY: Record<string, string[]> = { Head: ["HEAD"], Neck: ["NECK"], Shou
   "Main Hand": ["MAIN_HAND"], "Two-Hand": ["MAIN_HAND"], "Off Hand": ["OFF_HAND"], Ranged: ["RANGED"] };
 
 export type Worn = { slot: string; slotFr: string; id: number | null; name: string; ilvl: number | null; quality: string; icon: string | null; weak: boolean; url: string | null };
-export type Cell = { id: number; name: string; url: string; src: string; ilvl: number | null; bonus: string; sta: number; worn: boolean; gain: number | null; icon: string | null };
+export type Cell = { id: number; name: string; url: string; src: string; ilvl: number | null; bonus: string; sta: number; worn: boolean; gain: number | null; icon: string | null;
+  verified: boolean;   // nom et existence confirmés en jeu par l'addon
+};
 export type Action = { quoi: string; detail: string; tag: string; tone?: "ok" | "warn" | "info" };
 
 export type ProfView = {
@@ -105,9 +107,12 @@ async function buildState(force: boolean) {
   // Données du client (wago.tools) : noms français même quand Wowhead ne les a pas encore traduits
   const w = await loadWago();
   const witem = (id: number) => w?.items[id];
-  // Priorité au nom du client français : Wowhead renvoie parfois l'anglais, avec ou sans crochets
+  // Objets vérifiés en jeu par l'addon : le nom donné par le serveur fait foi, et un objet introuvable n'est pas proposé
+  const game = ad?.source === "addon" ? ad.gameItems : {};
+  const missing = (id: number | null | undefined) => !!id && !!game[id]?.missing;
+  // Priorité : nom vérifié en jeu, puis nom du client français (wago), puis Wowhead (qui renvoie parfois l'anglais)
   const frname = (id: number, fallback?: string | null) => {
-    const n = witem(id)?.n || tip(id)?.name || fallback || "";
+    const n = game[id]?.name || witem(id)?.n || tip(id)?.name || fallback || "";
     return n.startsWith("[") && n.endsWith("]") ? n.slice(1, -1) : n;
   };
 
@@ -149,8 +154,9 @@ async function buildState(force: boolean) {
     if (d?.dps) bonus.unshift(`${d.dps.toFixed(1).replace(".", ",")} DPS`);
     const il = d?.ilvl ?? null;
     return { id, name: frname(id, nameEn), url: `${WH}item=${id}`, src, ilvl: il, bonus: bonus.join(", "), sta: d?.sta ?? 0,
-      worn: wornSet.has(id), gain: il ? il - (cur?.ilvl ?? 0) : null, icon: iconUrl(d?.icon, "medium") };
+      worn: wornSet.has(id), gain: il ? il - (cur?.ilvl ?? 0) : null, icon: iconUrl(d?.icon, "medium"), verified: !!game[id]?.name };
   };
+  const proposed = new Set<number>(); // objets affichés : envoyés à l'addon pour vérification en jeu
   type PalRow = { slot: string; grp: "dist" | "melee" | "armor"; pve: Cell | null; pvp: Cell | null; same: boolean };
   const paliers: { level: number; label: string; current: boolean; next: boolean; rows: PalRow[] }[] = [];
   for (const b of brackets) {
@@ -163,22 +169,24 @@ async function buildState(force: boolean) {
       const idx = seen[slot] ?? 0;
       seen[slot] = idx + 1;
       const pick = (k: "bm" | "mm" | "sv") => (ts[k][b] ?? []).filter((r) => r[0] === slot)[idx];
-      const main = WEAPON_MELEE.has(slot) ? pick("sv") : pick("bm");
+      // JcE : spécialisation préférée, sinon le choix d'une autre spécialisation si l'objet est introuvable en jeu
+      const prefs = WEAPON_MELEE.has(slot) ? (["sv", "bm", "mm"] as const) : (["bm", "mm", "sv"] as const);
+      const main = prefs.map(pick).find((r) => r?.[1] && !missing(r[1]));
       const pve = main?.[1] ? cell(main[1], slot, idx, main[3], main[2]) : null;
       const pool: [number, number, string, string | null][] = [];
       for (const k of ["bm", "mm", "sv"] as const) {
         const r = pick(k);
-        if (r?.[1]) pool.push([pvpScore(info[r[1]] ?? {}, slot), r[1], r[3], r[2]]);
+        if (r?.[1]) { proposed.add(r[1]); if (!missing(r[1])) pool.push([pvpScore(info[r[1]] ?? {}, slot), r[1], r[3], r[2]]); }
       }
       const lvlCap = b === 61 ? 60 : b;
       const ilCap = b === 61 ? 65 : b + 7;
       for (const c of fw[Math.min(b, 60)]?.[slot] ?? []) {
-        if (c.confirmed && c.lvl <= lvlCap && c.ilvl <= ilCap && !/^(Container|Random|Unknown|Opened)/.test(c.src) && !pool.some((p) => p[1] === c.id))
+        if (c.confirmed && c.lvl <= lvlCap && c.ilvl <= ilCap && !/^(Container|Random|Unknown|Opened)/.test(c.src) && !pool.some((p) => p[1] === c.id) && !missing(c.id))
           pool.push([pvpScore(c, slot), c.id, srcFr(c.src.replace(/ · /g, " — ")), c.name_en]);
       }
       const used = (usedPvp[slot] ??= new Set());
       const pv = pool.filter((p) => !used.has(p[1])).sort((x, y) => y[0] - x[0])[0];
-      if (pv) used.add(pv[1]);
+      if (pv) { used.add(pv[1]); proposed.add(pv[1]); }
       if (!pve && !pv) continue;
       const pvp = pv ? cell(pv[1], slot, idx, pv[2], pv[3]) : null;
       rows.push({ slot: (SLOT_TS[slot] ?? slot) + (slot === "Finger" || slot === "Trinket" ? ` ${idx + 1}` : ""),
@@ -263,6 +271,7 @@ async function buildState(force: boolean) {
       profs: craftList.map((p) => ({ name: p.name, rank: p.rank })),
       known: Object.fromEntries(craftList.map((p) => [p.name, ad?.recipes?.[p.name] ? new Set(ad.recipes[p.name].list.map((r) => r.id)) : null])),
       equipped: Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, { ilvl: v.ilvl, name: v.name }])),
+      game: { missing, name: (id) => game[id]?.name, checked: (id) => proposed.add(id) },
     });
   } catch (e) {
     console.error("[forever] crafts d'équipement :", e);
@@ -270,6 +279,16 @@ async function buildState(force: boolean) {
   // Vue à plat pour l'accueil et les actions : le meilleur par emplacement, tous métiers confondus
   const upgrades = gearGroups.flatMap((g) => g.items).sort((a, b) => Number(b.now) - Number(a.now) || b.gain - a.gain)
     .map((x) => ({ ...x, need: x.req }));
+
+  // ---------- Vérification en jeu des objets proposés ----------
+  // L'addon demande chaque objet au serveur au prochain /reload (liste écrite dans Items.lua) : nom exact ou introuvable
+  for (const x of G.ENDGAME_GEAR) proposed.add(x.id);
+  let checkPending = 0;
+  if (ad?.source === "addon" || addonRes.installed) {
+    try { checkPending = writeCheckList(cfg.wowDir, [...proposed], game); } catch (e) { console.error("[forever] liste à vérifier :", e); }
+  }
+  const verifiedCount = [...proposed].filter((id) => game[id]?.name).length;
+  const missingCount = [...proposed].filter((id) => game[id]?.missing).length;
 
   // ---------- Inventaire : valeur des sacs (marchand) et prix de l'HV Forever ----------
   const ahOf = (id: number) => prices.byId.get(id) ?? null;
@@ -380,8 +399,10 @@ async function buildState(force: boolean) {
     leveling, here, gold, farm: G.FARM_SPOTS, skinZones: G.SKIN_ZONES,
     legacy, actions,
     news: nw.value ?? [], newsErr: nw.error, hunterPatch: G.HUNTER_PATCH,
-    stats: G.STATS, endgame: G.ENDGAME_GEAR.map((x) => ({ ...x, name: frname(x.id), url: `${WH}item=${x.id}`, icon: iconUrl(info[x.id]?.icon, "medium") })),
+    stats: G.STATS, endgame: G.ENDGAME_GEAR.map((x) => ({ ...x, name: frname(x.id), url: `${WH}item=${x.id}`, icon: iconUrl(info[x.id]?.icon, "medium"),
+      verified: !!game[x.id]?.name, missing: missing(x.id) })),
     guides: G.GUIDES,
+    itemCheck: { proposed: proposed.size, verified: verifiedCount, missing: missingCount, pending: checkPending, addon: ad?.source === "addon" },
     game: { build: w?.build ?? null, date: w?.date ?? null, builds: (await wagoBuilds()).value ?? [], items: w ? Object.keys(w.items).length : 0, recipes: w?.recipes.length ?? 0 },
     errors: { ts: [tsBm, tsMm, tsSv].map((r) => r.error).filter(Boolean), fw: fwRes.map((r) => r.error).filter(Boolean) },
   };

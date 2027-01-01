@@ -7,9 +7,28 @@ const TABS = [["porte", "Équipement porté"], ["crafts", "Crafts de tes métier
 type Tab = (typeof TABS)[number][0];
 const WH = "https://www.wowhead.com/forever/fr/";
 
+// Repère de vérification en jeu : ✓ = l'addon a obtenu l'objet du serveur (nom exact)
+const Verified = ({ ok }: { ok: boolean }) => ok ? <span className="verif ok" title="Objet confirmé en jeu par l'addon (nom exact donné par le serveur)">✓ en jeu</span>
+  : <span className="verif" title="Pas encore vérifié en jeu : /reload en jeu pour lancer la vérification">à vérifier</span>;
+
 function C({ c }: { c: Cell | null }) {
   if (!c) return <span className="faint">pas de meilleur choix</span>;
-  return <><Item name={c.name} url={c.url} icon={c.icon} /> {c.worn && <Badge tone="ok">porté</Badge>}<div className="faint">{[c.bonus, c.src].filter(Boolean).join(" · ")}</div></>;
+  return <><Item name={c.name} url={c.url} icon={c.icon} /> {c.worn && <Badge tone="ok">porté</Badge>} <Verified ok={c.verified} /><div className="faint">{[c.bonus, c.src].filter(Boolean).join(" · ")}</div></>;
+}
+
+// Où en est la vérification en jeu des objets proposés
+function CheckNote({ k }: { k: { proposed: number; verified: number; missing: number; pending: number; addon: boolean } }) {
+  if (!k.addon) return <div className="banner info"><div><b>Objets pas encore vérifiés en jeu</b>Les listes viennent de Timesaver et foreverwow.gg. Installe l&apos;addon (Réglages) pour que le jeu confirme chaque objet et donne son vrai nom français.</div></div>;
+  return (
+    <div className={`banner ${k.pending ? "" : "info"}`}>
+      <div>
+        <b>{k.verified} objet(s) sur {k.proposed} confirmés en jeu{k.missing ? `, ${k.missing} introuvable(s) écarté(s)` : ""}</b>
+        {k.pending
+          ? <>{k.pending} objet(s) restent à vérifier. En jeu : <code>/reload</code>, attends une minute (l&apos;addon interroge le serveur), puis <code>/reload</code> à nouveau pour enregistrer les résultats.</>
+          : <>Chaque objet affiché a été demandé au serveur par l&apos;addon : les noms sont ceux du jeu, et les objets que le serveur ne connaît pas ne sont plus proposés.</>}
+      </div>
+    </div>
+  );
 }
 function Gain({ c }: { c: Cell | null }) {
   if (!c || c.worn || c.gain == null) return null;
@@ -84,7 +103,7 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
                   <tbody>{g.items.map((u) => (
                     <tr key={u.item + String(u.now)}>
                       <td>{u.now ? <Badge tone="ok">maintenant</Badge> : <Badge tone="info">{u.req > s.perso.level ? `niv. ${u.req}` : `rang ${u.skillNeeded}`}</Badge>}</td>
-                      <td><Item name={u.name} url={u.url} icon={u.icon} quality={u.quality} /><div className="faint">{u.slot} · niv. d&apos;objet {u.ilvl}{u.bonus ? ` · ${u.bonus}` : ""}</div></td>
+                      <td><Item name={u.name} url={u.url} icon={u.icon} quality={u.quality} /> <Verified ok={u.verified} /><div className="faint">{u.slot} · niv. d&apos;objet {u.ilvl}{u.bonus ? ` · ${u.bonus}` : ""}</div></td>
                       <td className="num good">+{u.gain}</td>
                       <td>
                         <a className="link" href={`${WH}spell=${u.spell}`} target="_blank" rel="noopener">{u.recipe}</a>
@@ -108,6 +127,7 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
 
       {tab === "paliers" && (
         <>
+          <CheckNote k={s.itemCheck} />
           <p className="note"><b>JcE</b> : choix Timesaver (distance et armure = Maîtrise des bêtes, mêlée = Survie). <b>JcJ</b> : même palier en privilégiant l&apos;Endurance, objets confirmés dans Forever (foreverwow.gg). <b>Gain</b> : niveaux d&apos;objet en plus par rapport à ce que tu portes.</p>
           {s.farmPalier.length > 0 && (
             <div className="card" style={{ marginBottom: 14 }}>
@@ -146,7 +166,9 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
       {tab === "fin" && (
         <div className="card">
           <h3>Fin de jeu</h3>
-          <table className="t"><tbody>{s.endgame.map((x) => <tr key={x.id}><td className="muted">{x.slot}</td><td><Item name={x.name || String(x.id)} url={x.url} icon={x.icon} /><div className="faint">{x.source}</div></td><td className="muted">{x.note}</td></tr>)}</tbody></table>
+          <table className="t"><tbody>{s.endgame.map((x) => <tr key={x.id} className={x.missing ? "dim" : ""}><td className="muted">{x.slot}</td>
+            <td><Item name={x.name || String(x.id)} url={x.url} icon={x.icon} /> {x.missing ? <Badge tone="warn">introuvable en jeu</Badge> : <Verified ok={x.verified} />}<div className="faint">{x.source}</div></td>
+            <td className="muted">{x.note}</td></tr>)}</tbody></table>
         </div>
       )}
     </>

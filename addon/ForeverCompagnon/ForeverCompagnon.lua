@@ -294,6 +294,44 @@ local function rememberXp(c)
   if c.level and c.xpMax and c.xpMax > 0 then c.xpByLevel[c.level] = c.xpMax end
 end
 
+-- ---------- Vérification des objets proposés par l'app (liste dans Items.lua) ----------
+-- Chaque objet est demandé au serveur : son vrai nom français est noté, ou « introuvable » s'il n'existe pas dans le jeu.
+-- 10 objets toutes les 0,2 s pour ne pas charger le jeu ; les résultats sont sauvegardés au prochain /reload ou à la déconnexion.
+local CHECK_BATCH, CHECK_TICK, CHECK_WAIT = 10, 0.2, 30
+local function checkItems()
+  local list = ForeverCompagnonCheck
+  if type(list) ~= "table" or #list == 0 or not C_Item then return end
+  ForeverCompagnonDB.items = ForeverCompagnonDB.items or {}
+  local db = ForeverCompagnonDB.items
+  local getInfo = C_Item.GetItemInfo or GetItemInfo
+  local exists = C_Item.DoesItemExistByID
+  local asked, i = {}, 0
+  local ticker
+  ticker = C_Timer.NewTicker(CHECK_TICK, function()
+    for _ = 1, CHECK_BATCH do
+      i = i + 1
+      local id = list[i]
+      if not id then
+        ticker:Cancel()
+        -- Sans réponse du serveur après 30 s : l'objet n'existe pas dans le jeu (ou plus)
+        C_Timer.After(CHECK_WAIT, function()
+          for _, pid in ipairs(asked) do if not db[pid] then db[pid] = { x = 1, t = time() } end end
+        end)
+        return
+      end
+      if exists and not exists(id) then
+        db[id] = { x = 1, t = time() }
+      elseif Item and Item.CreateFromItemID then
+        asked[#asked + 1] = id
+        Item:CreateFromItemID(id):ContinueOnItemLoad(function()
+          local name, _, quality, ilvl, reqLevel = getInfo(id)
+          if name then db[id] = { n = name, q = quality, il = ilvl, rl = reqLevel, t = time() } end
+        end)
+      end
+    end
+  end)
+end
+
 -- ---------- Événements ----------
 local f = CreateFrame("Frame")
 local pending = {}
@@ -315,6 +353,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     -- Journal rallumé tout de suite et indépendamment du reste : une erreur ailleurs ne doit pas couper le direct
     pcall(liveLogging)
     later("full", 3, function() pcall(liveLogging); saveStrings(); full("login") end)
+    later("items", 8, function() pcall(checkItems) end)
   elseif event == "PLAYER_LOGOUT" then
     -- Rien à relire : à la déconnexion le jeu renvoie or, XP, métiers et sacs vides.
     -- Les événements de la session ont déjà tenu les données à jour.
