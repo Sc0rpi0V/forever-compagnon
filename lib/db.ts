@@ -19,6 +19,13 @@ function init() {
       profs TEXT,                 -- JSON {métier: rang}
       PRIMARY KEY (ts, source)
     );
+    -- Sessions de jeu : un résumé compact par session (le journal brut peut ensuite être vidé)
+    CREATE TABLE IF NOT EXISTS sessions (
+      start INTEGER PRIMARY KEY,  -- ms
+      end INTEGER NOT NULL,       -- ms
+      running INTEGER NOT NULL,   -- 1 tant que la session est en cours
+      summary TEXT NOT NULL       -- JSON : XP, or, butin, mobs, métiers…
+    );
   `);
   return db;
 }

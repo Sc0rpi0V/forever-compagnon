@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { getConfig } from "./config";
-import { all } from "./db";
+import { all, get, run } from "./db";
 import { loadPrices } from "./prices";
 import { readAddonChar, type AddonChar } from "./savedvars";
 
@@ -193,13 +193,13 @@ export async function getLive() {
   const events = logExists ? readTail(file, patterns(strings), patKey) : [];
   const logMtime = logExists ? fs.statSync(file).mtimeMs : null;
 
-  // Session : depuis le lancement du jeu ; sinon la dernière série d'événements (coupure > 30 min)
-  let since = proc?.since ?? null;
-  if (!since && events.length) {
-    let i = events.length - 1;
-    while (i > 0 && events[i].t - events[i - 1].t < 30 * 60_000) i--;
-    since = events[i].t;
-  }
+  // Session : elle commence au lancement du jeu, après une pause de plus de 20 min (déconnexion, AFK)
+  // ou quand on clique « Nouvelle session ». Seules ses données sont affichées ; les précédentes sont résumées en base.
+  const manual = get<{ ts: number }>("SELECT ts FROM cache WHERE key = 'session:manual'")?.ts ?? 0;
+  let lastGap = 0;
+  for (let i = events.length - 1; i > 0; i--) if (events[i].t - events[i - 1].t >= SESSION_GAP) { lastGap = events[i].t; break; }
+  let since: number | null = proc ? Math.max(proc.since, lastGap, manual) : null;
+  if (!proc && events.length) since = Math.max(lastGap || events[0].t, manual < events[events.length - 1].t ? manual : 0) || events[0].t;
   const sess = since ? events.filter((e) => e.t >= since! - 1000) : [];
   const end = proc ? Date.now() : sess.length ? sess[sess.length - 1].t : Date.now();
   const hours = since ? Math.max(1 / 60, (end - since) / 3600_000) : 0;
@@ -213,19 +213,33 @@ export async function getLive() {
   };
 
   const loot = new Map<string, { name: string; id?: number; n: number; ah: number | null; sell: number }>();
-  let xp = 0, kills = 0, money = 0, quests = 0;
+  let xp = 0, kills = 0, money = 0, quests = 0, questXp = 0;
   const skills: Record<string, { from: number; to: number }> = {};
   const created = new Map<string, number>();
+  const mobs = new Map<string, { n: number; xp: number }>();
+  const questList: { t: number; name: string }[] = [];
+  // Tranches de 10 min : XP et gains (or ramassé + valeur du butin) pour le graphique de rythme
+  const BUCKET = 10 * 60_000;
+  const buckets = new Map<number, { xp: number; gold: number }>();
+  const bucket = (t: number) => { const k = since ? Math.floor((t - since) / BUCKET) : 0; const b = buckets.get(k) ?? { xp: 0, gold: 0 }; buckets.set(k, b); return b; };
+  const gainPts: [number, number][] = [];
   for (const e of sess) {
-    if (e.kind === "xp") { xp += e.xp ?? 0; if (e.mob) kills++; }
-    else if (e.kind === "money") money += e.money ?? 0;
-    else if (e.kind === "quest") quests++;
+    if (e.kind === "xp") {
+      xp += e.xp ?? 0;
+      bucket(e.t).xp += e.xp ?? 0;
+      if (e.mob) { kills++; const m = mobs.get(e.mob) ?? { n: 0, xp: 0 }; m.n++; m.xp += e.xp ?? 0; mobs.set(e.mob, m); } else questXp += e.xp ?? 0;
+    }
+    else if (e.kind === "money") { money += e.money ?? 0; bucket(e.t).gold += e.money ?? 0; gainPts.push([e.t, e.money ?? 0]); }
+    else if (e.kind === "quest") { quests++; if (e.item) questList.push({ t: e.t, name: e.item }); }
     else if (e.kind === "skill" && e.skill) { const s = skills[e.skill]; skills[e.skill] = { from: s ? s.from : (e.rank ?? 1) - 1, to: e.rank ?? 0 }; }
     else if (e.kind === "loot" && e.item) {
       const k = e.item.toLowerCase();
       const cur = loot.get(k) ?? { name: e.item, n: 0, ...valueOf(e.itemId, e.item) };
       cur.n += e.n ?? 1;
       loot.set(k, cur);
+      const v = (cur.ah ?? cur.sell) * (e.n ?? 1);
+      bucket(e.t).gold += v;
+      gainPts.push([e.t, v]);
     } else if (e.kind === "create" && e.item) created.set(e.item, (created.get(e.item) ?? 0) + (e.n ?? 1));
   }
   const lootList = [...loot.values()].map((l) => ({ ...l, value: (l.ah ?? l.sell) * l.n })).sort((a, b) => b.value - a.value);
@@ -234,23 +248,67 @@ export async function getLive() {
   const live = liveChar(ad, events);
   const xpPerHour = hours ? xp / hours : 0;
   const toNext = live && live.xpMax && xpPerHour > 0 ? ((live.xpMax - live.xp) / xpPerHour) * 3600_000 : null;
+  const levelsGained = since ? (live?.levelUps ?? []).filter((t) => t >= since!).length : 0;
+  const nBuckets = since ? Math.max(1, Math.ceil((end - since) / BUCKET)) : 0;
+
+  const session = {
+    hours, xp, kills, money, quests, lootValue, questXp, levelsGained,
+    xpPerHour, moneyPerHour: hours ? money / hours : 0, lootPerHour: hours ? lootValue / hours : 0,
+    xpPerKill: kills ? (xp - questXp) / kills : 0,
+    skills: Object.entries(skills).map(([name, v]) => ({ name, ...v })), loot: lootList.slice(0, 40),
+    mobs: [...mobs.entries()].map(([name, m]) => ({ name, ...m })).sort((a, b) => b.xp - a.xp).slice(0, 12),
+    questList: questList.slice(-12).reverse(),
+    created: [...created.entries()].map(([name, n]) => ({ name, n })),
+    recent: sess.slice(-30).reverse().map(({ t, kind, text }) => ({ t, kind, text })),
+    xpCurve: cumulative(sess.filter((e) => e.kind === "xp").map((e) => [e.t, e.xp ?? 0])),
+    gainCurve: cumulative(gainPts),
+    buckets: Array.from({ length: Math.min(nBuckets, 36) }, (_, i) => {
+      const k = nBuckets > 36 ? nBuckets - 36 + i : i;
+      return { t: (since ?? 0) + k * BUCKET, ...(buckets.get(k) ?? { xp: 0, gold: 0 }) };
+    }),
+  };
+
+  // Résumé de la session en base (mis à jour à chaque lecture) : l'historique survit au vidage du journal
+  if (since && sess.length) saveSession(since, end, !!proc, session);
+  // Jeu fermé et journal volumineux : la session est déjà résumée, on vide le journal pour garder l'app légère
+  if (!proc && logExists && fs.statSync(file).size > LOG_MAX) { fs.truncateSync(file, 0); g.__foreverTail = undefined; }
 
   return {
     now: Date.now(),
-    running: !!proc, pid: proc?.pid ?? null, since,
-    log: { exists: logExists, mtime: logMtime, active: !!(logMtime && Date.now() - logMtime < 10 * 60_000) },
+    running: !!proc, pid: proc?.pid ?? null, since, manualSince: manual || null,
+    log: { exists: logExists, mtime: logMtime, active: !!(logMtime && Date.now() - logMtime < 10 * 60_000), size: logExists ? fs.statSync(file).size : 0 },
     addon: { at: ad ? ad.updated * 1000 : null, fileMtime: ad?.fileMtime ?? null, source: ad?.source ?? null, strings: Object.keys(strings).length },
     prices: { at: prices.at, count: prices.byId.size },
-    session: {
-      hours, xp, kills, money, quests, lootValue,
-      xpPerHour, moneyPerHour: hours ? money / hours : 0, lootPerHour: hours ? lootValue / hours : 0,
-      skills: Object.entries(skills).map(([name, v]) => ({ name, ...v })), loot: lootList.slice(0, 40),
-      created: [...created.entries()].map(([name, n]) => ({ name, n })),
-      recent: sess.slice(-25).reverse().map(({ t, kind, text }) => ({ t, kind, text })),
-      xpCurve: cumulative(sess.filter((e) => e.kind === "xp").map((e) => [e.t, e.xp ?? 0])),
-    },
-    live, toNext,
+    zone: ad?.zone ? [ad.zone, ad.subzone].filter(Boolean).join(" · ") : null,
+    session, history: sessionHistory(since), live, toNext,
   };
+}
+
+// ---------- Historique des sessions ----------
+const SESSION_GAP = 20 * 60_000;      // une pause plus longue démarre une nouvelle session
+const LOG_MAX = 5 * 1024 * 1024;      // au-delà, le journal est vidé quand le jeu est fermé
+type SessionSummary = ReturnType<typeof summarize>;
+function summarize(s: { hours: number; xp: number; kills: number; money: number; quests: number; lootValue: number; levelsGained: number;
+  loot: { name: string; n: number; value: number }[]; mobs: { name: string; n: number; xp: number }[]; skills: { name: string; from: number; to: number }[] }) {
+  return { hours: s.hours, xp: s.xp, kills: s.kills, money: s.money, quests: s.quests, lootValue: s.lootValue, levels: s.levelsGained,
+    loot: s.loot.slice(0, 5).map((l) => ({ name: l.name, n: l.n, value: l.value })), mobs: s.mobs.slice(0, 3).map((m) => ({ name: m.name, n: m.n })),
+    skills: s.skills };
+}
+function saveSession(start: number, end: number, running: boolean, s: Parameters<typeof summarize>[0]) {
+  // Une session qui en prolonge une autre (même début à 1 s près) remplace la ligne existante
+  run("DELETE FROM sessions WHERE start BETWEEN ? AND ? AND start <> ?", start - 1000, start + 1000, start);
+  run("INSERT OR REPLACE INTO sessions (start, end, running, summary) VALUES (?, ?, ?, ?)", start, end, running ? 1 : 0, JSON.stringify(summarize(s)));
+  // Sessions plus anciennes marquées terminées, et au plus 200 gardées
+  run("UPDATE sessions SET running = 0 WHERE start < ?", start);
+  run("DELETE FROM sessions WHERE start NOT IN (SELECT start FROM sessions ORDER BY start DESC LIMIT 200)");
+}
+function sessionHistory(current: number | null) {
+  return all<{ start: number; end: number; running: number; summary: string }>("SELECT start, end, running, summary FROM sessions ORDER BY start DESC LIMIT 30")
+    .map((r) => ({ start: r.start, end: r.end, running: !!r.running, current: r.start === current, ...(JSON.parse(r.summary) as SessionSummary) }));
+}
+// « Nouvelle session » : les données affichées repartent de maintenant
+export function startNewSession() {
+  run("INSERT OR REPLACE INTO cache (key, ts, body) VALUES ('session:manual', ?, '{}')", Date.now());
 }
 
 function cumulative(pts: [number, number][]) {
@@ -268,16 +326,17 @@ function liveChar(ad: AddonChar | null, events: LiveEvent[]) {
   let level = ad.level, xp = ad.xp ?? 0, xpMax = ad.xpMax || xpMaxOf(level), money = ad.money ?? 0;
   const profs: Record<string, { rank: number; max: number }> = Object.fromEntries((ad.professions ?? []).map((p) => [p.name, { rank: p.rank, max: p.max }]));
   let changed = 0;
+  const levelUps: number[] = [];
   for (const e of events) {
     if (e.t <= base) continue;
     changed++;
     if (e.kind === "xp" && level < 60) {
       xp += e.xp ?? 0;
-      while (xpMax > 0 && xp >= xpMax && level < 60) { xp -= xpMax; level++; xpMax = xpMaxOf(level); }
+      while (xpMax > 0 && xp >= xpMax && level < 60) { xp -= xpMax; level++; xpMax = xpMaxOf(level); levelUps.push(e.t); }
     } else if (e.kind === "money") money += e.money ?? 0;
     // Défense, armes… passent aussi par ce message : on ne met à jour que les métiers connus
     else if (e.kind === "skill" && e.skill && profs[e.skill]) profs[e.skill] = { rank: e.rank ?? 0, max: Math.max(profs[e.skill].max, e.rank ?? 0) };
   }
   // "money" n'ajoute que l'or ramassé : achats et ventes ne passent pas dans le journal
-  return { level, xp, xpMax, money, profs, base, changed, moneyApprox: changed > 0 };
+  return { level, xp, xpMax, money, profs, base, changed, moneyApprox: changed > 0, levelUps };
 }
