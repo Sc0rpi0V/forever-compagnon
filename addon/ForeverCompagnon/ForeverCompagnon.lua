@@ -3,21 +3,43 @@
 -- Lecture seule : l'addon ne fait que lire l'état du personnage, il n'agit jamais en jeu.
 
 ForeverCompagnonDB = ForeverCompagnonDB or {}
-local VERSION = 2
+local VERSION = 3
 local HISTORY_MAX = 3000
 
 local function now() return time() end
 
+local function realmName()
+  local r = GetRealmName and GetRealmName() or ""
+  if (not r or r == "") and GetNormalizedRealmName then r = GetNormalizedRealmName() or "" end
+  return r or ""
+end
+
+-- Clé stable : le GUID du personnage (le nom du royaume revient vide sur Forever)
 local function charKey()
-  return (GetRealmName() or "?") .. "|" .. (UnitName("player") or "?")
+  local guid = UnitGUID and UnitGUID("player")
+  if guid and guid ~= "" then return guid end
+  return realmName() .. "|" .. (UnitName("player") or "?")
 end
 
 local function char()
   ForeverCompagnonDB.v = VERSION
   ForeverCompagnonDB.chars = ForeverCompagnonDB.chars or {}
   local k = charKey()
-  local c = ForeverCompagnonDB.chars[k] or {}
-  ForeverCompagnonDB.chars[k] = c
+  local c = ForeverCompagnonDB.chars[k]
+  if not c then
+    c = {}
+    -- Reprend l'entrée d'une ancienne version (clé "royaume|nom") : historique, recettes, banque
+    local me = UnitName("player")
+    for oldKey, old in pairs(ForeverCompagnonDB.chars) do
+      if type(old) == "table" and old.name == me and not old.guid then
+        for field, value in pairs(old) do c[field] = value end
+        ForeverCompagnonDB.chars[oldKey] = nil
+        break
+      end
+    end
+    ForeverCompagnonDB.chars[k] = c
+  end
+  c.guid = UnitGUID and UnitGUID("player") or c.guid
   return c
 end
 
@@ -27,10 +49,14 @@ end
 
 -- ---------- Identité, XP, or, position ----------
 local function readCore(c)
+  local name = UnitName("player")
+  if not name or name == "" or (UnitXPMax("player") or 0) == 0 and (UnitLevel("player") or 0) < 60 then
+    return -- le jeu ne renvoie plus rien (déconnexion, écran de chargement) : on garde la dernière lecture
+  end
   local _, classToken = UnitClass("player")
   local _, raceToken = UnitRace("player")
-  c.name = UnitName("player")
-  c.realm = GetRealmName()
+  c.name = name
+  c.realm = realmName()
   c.faction = UnitFactionGroup("player")
   c.class = classToken
   c.race = raceToken
@@ -75,6 +101,7 @@ local function readSkills(c)
     end
   end
   if #profs == 0 then profs = skills end
+  if #profs == 0 then return end -- lecture vide (déconnexion) : on garde la précédente
   c.professions = profs
   c.skills = skills
 end
@@ -109,7 +136,9 @@ local function readBags(ids)
 end
 
 local function readInventory(c)
-  c.bags, c.bagFree, c.bagSlots = readBags({ 0, 1, 2, 3, 4 })
+  local bags, free, total = readBags({ 0, 1, 2, 3, 4 })
+  if total == 0 then return end -- sacs illisibles (déconnexion) : on garde la dernière lecture
+  c.bags, c.bagFree, c.bagSlots = bags, free, total
   c.bagsUpdated = now()
 end
 
@@ -266,7 +295,8 @@ f:SetScript("OnEvent", function(_, event, ...)
   if event == "PLAYER_ENTERING_WORLD" then
     later("full", 3, function() saveStrings(); liveLogging(); full("login") end)
   elseif event == "PLAYER_LOGOUT" then
-    full("logout")
+    -- Rien à relire : à la déconnexion le jeu renvoie or, XP, métiers et sacs vides.
+    -- Les événements de la session ont déjà tenu les données à jour.
   elseif event == "PLAYER_LEVEL_UP" then
     later("lvl", 1, function() full("level") end)
   elseif event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL" then

@@ -67,10 +67,12 @@ function patterns(strings: Record<string, string>) {
   const rx = (k: string, end = true) => pick(k).map((f) => toRegex(f, end));
   const coin = (k: string) => pick(k).map((f) => new RegExp(esc(f).replace("%d", "(\\d+)")));
   return {
-    lootMulti: rx("LOOT_ITEM_SELF_MULTIPLE").concat(rx("LOOT_ITEM_PUSHED_SELF_MULTIPLE")),
-    loot: rx("LOOT_ITEM_SELF").concat(rx("LOOT_ITEM_PUSHED_SELF")),
+    // Seulement le butin ramassé : « Vous recevez l'objet » couvre aussi les achats chez les marchands (balles, fil…)
+    lootMulti: rx("LOOT_ITEM_SELF_MULTIPLE"),
+    loot: rx("LOOT_ITEM_SELF"),
     createMulti: rx("LOOT_ITEM_CREATED_SELF_MULTIPLE"),
-    create: rx("LOOT_ITEM_CREATED_SELF").concat(rx("TRADESKILL_LOG_FIRSTPERSON")),
+    // Chaque craft est écrit deux fois (« Vous créez X. » puis « Vous créez : X. ») : on ne garde que la seconde forme
+    create: rx("LOOT_ITEM_CREATED_SELF"),
     money: rx("YOU_LOOT_MONEY", false).concat(rx("LOOT_MONEY_SPLIT", false), rx("ERR_QUEST_REWARD_MONEY_S", false)),
     xpKill: rx("COMBATLOG_XPGAIN_FIRSTPERSON", false),
     xp: rx("COMBATLOG_XPGAIN_FIRSTPERSON_UNNAMED", false).concat(rx("ERR_QUEST_REWARD_EXP_I", false)),
@@ -109,7 +111,7 @@ export function parseLine(t: number, text: string, p: Pat): LiveEvent | null {
   if ((m = first(p.quest))) return { t, kind: "quest", text, item: m[1] };
   return null;
 }
-export const defaultPatterns = () => patterns({});
+export const patternsFor = patterns;
 
 // ---------- Processus WoW ----------
 export function wowProcess(wowDir: string): { pid: number; since: number } | null {
@@ -273,7 +275,8 @@ function liveChar(ad: AddonChar | null, events: LiveEvent[]) {
       xp += e.xp ?? 0;
       while (xpMax > 0 && xp >= xpMax && level < 60) { xp -= xpMax; level++; xpMax = xpMaxOf(level); }
     } else if (e.kind === "money") money += e.money ?? 0;
-    else if (e.kind === "skill" && e.skill) profs[e.skill] = { rank: e.rank ?? 0, max: Math.max(profs[e.skill]?.max ?? 0, e.rank ?? 0) };
+    // Défense, armes… passent aussi par ce message : on ne met à jour que les métiers connus
+    else if (e.kind === "skill" && e.skill && profs[e.skill]) profs[e.skill] = { rank: e.rank ?? 0, max: Math.max(profs[e.skill].max, e.rank ?? 0) };
   }
   // "money" n'ajoute que l'or ramassé : achats et ventes ne passent pas dans le journal
   return { level, xp, xpMax, money, profs, base, changed, moneyApprox: changed > 0 };
