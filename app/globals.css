@@ -63,6 +63,11 @@ h3 { font-size: 14px; margin: 0 0 12px; font-weight: 650; }
 .nav a:hover { color: var(--fg); background: var(--panel); }
 .nav a.on { color: var(--fg); background: var(--panel-2); box-shadow: inset 2px 0 0 var(--gold); }
 .nav .ico { width: 18px; text-align: center; opacity: 0.9; }
+.nav a.parent { color: var(--fg); }
+.nav .chev { margin-left: auto; font-size: 10px; color: var(--faint); }
+.nav-sub { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 6px 19px; padding-left: 10px; border-left: 1px solid var(--line); }
+.nav .nav-sub a { padding: 5px 10px; font-size: 12.5px; }
+.nav .nav-sub a.on { box-shadow: inset 2px 0 0 var(--gold); }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; font-size: 11.5px; color: var(--faint); padding: 0 10px; }
 main { padding: 26px 30px 40px; max-width: 1240px; width: 100%; }
 [data-shell="electron"] main { padding-top: 30px; }
@@ -162,6 +167,11 @@ label.f { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; co
 .livebar .dot.on { background: var(--good); box-shadow: 0 0 0 0 rgba(99, 193, 116, 0.6); animation: pulse 2s infinite; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(99, 193, 116, 0.55); } 70% { box-shadow: 0 0 0 8px rgba(99, 193, 116, 0); } 100% { box-shadow: 0 0 0 0 rgba(99, 193, 116, 0); } }
 .livebar .bar { height: 6px; }
+.session-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.session-state { display: flex; align-items: center; gap: 12px; }
+.session-state .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); flex: none; }
+.session-state .dot.on { background: var(--good); animation: pulse 2s infinite; }
+.live-tag { margin-left: 6px; color: var(--good); font-size: 10px; letter-spacing: 0.04em; text-transform: none; }
 
 /* ---------- Calculateur ---------- */
 .segmented { display: inline-flex; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }

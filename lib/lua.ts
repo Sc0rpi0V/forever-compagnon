@@ -82,8 +82,10 @@ export function parseSavedVariables(src: string): Record<string, LuaValue> {
   return out;
 }
 
-// Les tableaux Lua deviennent des objets {"1":…, "2":…} : on les remet en listes
+// Les tableaux Lua deviennent des objets {"1":…, "2":…} : on les remet en listes.
+// WoW écrit les trous d'un tableau en `nil, -- [4]` : on les retire pour ne jamais lire un élément vide.
 export function list<T = LuaValue>(t: LuaValue | undefined): T[] {
   if (!t || typeof t !== "object") return [];
-  return Object.keys(t).filter((k) => /^\d+$/.test(k)).sort((a, b) => +a - +b).map((k) => (t as LuaTable)[k] as T);
+  return Object.keys(t).filter((k) => /^\d+$/.test(k)).sort((a, b) => +a - +b)
+    .map((k) => (t as LuaTable)[k]).filter((v) => v !== null && v !== undefined) as T[];
 }

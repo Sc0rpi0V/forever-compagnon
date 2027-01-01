@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { headers } from "next/headers";
+import { Suspense } from "react";
 import { LiveBar } from "@/components/LiveBar";
 import { Nav } from "@/components/Nav";
 import { getState } from "@/lib/state";
+import { profView } from "@/lib/views";
 import "./globals.css";
 
 export const metadata = { title: "Forever Compagnon", description: "Progression, conseils, métiers et farm de ton personnage WoW Forever" };
@@ -24,7 +26,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               {p.avatar && <img src={p.avatar} alt="" />}
               <div><b>{p.name}</b><span>Niveau {p.level} · {s.profile.classe}</span></div>
             </div>
-            <Nav />
+            {/* useSearchParams (sous-menus) exige une frontière Suspense */}
+            <Suspense fallback={<nav className="nav" />}>
+              <Nav profViews={[...s.profs].sort((a, b) => ({ craft: 0, gather: 1, secondary: 2 })[a.kind] - ({ craft: 0, gather: 1, secondary: 2 })[b.kind])
+                .map((p) => ({ vue: profView(p.name, p.slug), label: p.name }))} />
+            </Suspense>
             <div className="side-foot">
               <span>Données : armurerie WoW Forever, addon en jeu, Wowhead, Timesaver, foreverwow.gg</span>
               <span>Non affilié à Blizzard Entertainment</span>

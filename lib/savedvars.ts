@@ -91,7 +91,8 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
         const c = raw as LuaTable;
         if (!matchesChar(s(c.name), name)) continue;
         const gear: Record<number, number> = {};
-        for (const [slot, g] of Object.entries((c.gear as LuaTable) || {})) gear[+slot] = n((g as LuaTable).id);
+        // Emplacement vide (chemise, tabard…) écrit `nil` par WoW : on l'ignore
+        for (const [slot, g] of Object.entries((c.gear as LuaTable) || {})) if (g && typeof g === "object" && n((g as LuaTable).id)) gear[+slot] = n((g as LuaTable).id);
         const recipes: AddonChar["recipes"] = {};
         for (const [prof, r] of Object.entries((c.recipes as LuaTable) || {})) {
           const rt = r as LuaTable;

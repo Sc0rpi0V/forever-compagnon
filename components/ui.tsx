@@ -29,7 +29,7 @@ export function Bar({ value, tone, title }: { value: number; tone?: "good" | "in
   return <span className={`bar ${tone ?? ""}`} title={title}><span style={{ width: `${Math.max(1, Math.min(100, value * 100))}%` }} /></span>;
 }
 
-export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "ok" | "warn" }) {
+export function Kpi({ label, value, sub, tone }: { label: ReactNode; value: ReactNode; sub?: ReactNode; tone?: "ok" | "warn" }) {
   return (
     <div className={`kpi ${tone ?? ""}`}>
       <div className="kpi-label">{label}</div>
@@ -52,6 +52,31 @@ export function Item({ name, url, icon, quality, big }: { name: string; url?: st
 
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="faint" style={{ margin: 0 }}>{children}</p>;
+}
+
+// Barres simples en SVG (une par tranche) : [{label, value}]
+export function BarChart({ bars, color = "#b583f0", height = 140, fmt = (v: number) => fmtInt(v) }: {
+  bars: { label: string; value: number }[]; color?: string; height?: number; fmt?: (v: number) => string;
+}) {
+  if (!bars.length || bars.every((b) => !b.value)) return <Empty>Rien encore sur cette session.</Empty>;
+  const W = 640, H = height, L = 44, B = 20, T = 8;
+  const max = Math.max(...bars.map((b) => b.value)) || 1;
+  const bw = (W - L) / bars.length;
+  return (
+    <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img">
+      <line className="axis" x1={L} x2={W} y1={H - B} y2={H - B} />
+      <text x={L - 6} y={T + 8} textAnchor="end">{fmt(max)}</text>
+      {bars.map((b, i) => {
+        const h = ((H - B - T) * b.value) / max;
+        return (
+          <g key={i}>
+            <rect x={L + i * bw + 2} y={H - B - h} width={Math.max(2, bw - 4)} height={h} rx={3} fill={color} opacity={0.85}><title>{`${b.label} : ${fmt(b.value)}`}</title></rect>
+            {(bars.length <= 12 || i % Math.ceil(bars.length / 12) === 0) && <text x={L + i * bw + bw / 2} y={H - 6} textAnchor="middle">{b.label}</text>}
+          </g>
+        );
+      })}
+    </svg>
+  );
 }
 
 // Courbe simple en SVG : séries [{label, color, points:[t, v]}]

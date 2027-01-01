@@ -2,6 +2,7 @@ import { AddonBanner, PageHead } from "@/components/Status";
 import { ago, Badge, Bar, Empty, Item, money } from "@/components/ui";
 import { getState, type ProfView } from "@/lib/state";
 import { WH } from "@/lib/sources";
+import { pickView, profView, VIEWS } from "@/lib/views";
 
 const DIFF = ["Orange : 1 point garanti", "Jaune : point probable", "Vert : point rare", "Gris"];
 
@@ -114,36 +115,37 @@ function Prof({ p, known }: { p: ProfView; known: boolean }) {
   );
 }
 
-export default async function Metiers() {
+export default async function Metiers({ searchParams }: { searchParams: Promise<{ vue?: string }> }) {
   const s = await getState();
-  const main = s.profs.filter((p) => p.kind !== "secondary");
-  const sec = s.profs.filter((p) => p.kind === "secondary");
+  // Une sous-partie par métier appris (dans l'ordre : fabrication, récolte, secondaires), puis stock et zones de dépeçage
+  const order = { craft: 0, gather: 1, secondary: 2 } as const;
+  const profs = [...s.profs].sort((a, b) => order[a.kind] - order[b.kind]);
+  const views = [...profs.map((p) => ({ vue: profView(p.name, p.slug), label: p.name })), ...VIEWS["/metiers"]];
+  const view = pickView(views, (await searchParams).vue);
+  const prof = profs.find((p) => profView(p.name, p.slug) === view.vue);
   return (
     <>
-      <PageHead s={s} title="Métiers" sub="Ton niveau réel, l'étape du guide où tu en es, les matières qui te manquent et tes recettes qui font monter." />
+      <PageHead s={s} title={`Métiers · ${view.label}`} sub={prof
+        ? "Ton niveau réel, le plan de montée le moins cher, les matières qui te manquent et tes recettes qui font monter."
+        : view.vue === "stock" ? "Ce que tu as en sacs et en banque, valorisé aux prix de l'HV." : "Où dépecer selon ta compétence."} />
       <AddonBanner s={s} />
-      <div className="grid" style={{ ["--min" as string]: "460px" }}>
-        {main.map((p) => <Prof key={p.name} p={p} known={s.profKnown} />)}
-      </div>
-      {sec.length > 0 && (<><h2>Métiers secondaires</h2><div className="grid" style={{ ["--min" as string]: "460px" }}>{sec.map((p) => <Prof key={p.name} p={p} known={s.profKnown} />)}</div></>)}
+      {prof && <Prof p={prof} known={s.profKnown} />}
 
-      <h2>Cuir et peaux en stock</h2>
-      <div className="card">
+      {view.vue === "stock" && <div className="card">
         {s.leather.length ? (
           <table className="t"><thead><tr><th>Matière</th><th className="num">Quantité</th><th className="num">Prix HV (unité)</th><th className="num">Valeur HV</th><th className="num">Valeur marchand</th></tr></thead>
             <tbody>{s.leather.map((l) => <tr key={l.id}><td><Item name={l.name} icon={l.icon} url={`${WH}item=${l.id}`} /></td><td className="num">{l.n}</td>
               <td className="num muted">{l.ah != null ? money(l.ah, true) : "–"}</td><td className="num">{l.ah != null ? money(l.ah * l.n, true) : "–"}</td><td className="num muted">{money(l.sell * l.n, true)}</td></tr>)}</tbody></table>
         ) : <Empty>{s.addon.source === "addon" ? "Pas de cuir dans tes sacs (ouvre ta banque en jeu pour la compter aussi)." : "Les sacs et la banque arrivent avec l'addon."}</Empty>}
         <p className="faint" style={{ margin: "10px 0 0" }}>Prix HV : plus bas prix Forever (Europe) fourni par NaowhForever, ou tes propres scans. Pour savoir s&apos;il vaut mieux crafter : onglet <a className="link" href="/rentabilite">Rentabilité</a>.{s.addon.bankAt ? ` Banque lue ${ago(s.addon.bankAt)}.` : " Banque jamais lue : ouvre-la une fois en jeu."}</p>
-      </div>
+      </div>}
 
-      <h2>Dépeçage : zones par compétence</h2>
-      <div className="card">
+      {view.vue === "depecage" && <div className="card">
         <table className="t"><thead><tr><th>Compétence</th><th>Zone (Alliance)</th><th>Bêtes</th><th>Cuir</th><th>Maître</th></tr></thead>
           <tbody>{s.skinZones.map((z) => { const sk = s.profs.find((p) => p.slug === "skinning"); const on = sk && s.profKnown && sk.rank >= z.from && sk.rank < z.to;
             return <tr key={z.from} className={on ? "hl" : ""}><td>{z.from}–{z.to}</td><td>{z.zone}</td><td>{z.mobs}</td><td>{z.leather}</td><td className="faint">{z.train ?? ""}</td></tr>; })}</tbody></table>
         <p className="faint" style={{ margin: "10px 0 0" }}>Source RankedBoost : zones et niveaux estimés, pas encore confirmés pour Forever.</p>
-      </div>
+      </div>}
     </>
   );
 }

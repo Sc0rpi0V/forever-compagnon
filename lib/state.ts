@@ -2,6 +2,7 @@
 import { getConfig } from "./config";
 import { all, run } from "./db";
 import * as G from "./guide-data";
+import { classToken, gearCrafts, type GearCraftGroup } from "./gearcraft";
 import { levelPlan, recipesNow, type PlanStep, type RecipeNow } from "./levelplan";
 import { loadPrices } from "./prices";
 import { loadWago, SKILL_LINE, wagoBuilds } from "./wago";
@@ -97,7 +98,7 @@ async function buildState(force: boolean) {
   const bagIds = ad ? [...Object.keys(ad.bags), ...Object.keys(ad.bank)].map(Number) : [];
 
   const info: Record<number, Tip> = await tips([
-    ...wornIds, ...G.LW_GEAR, ...G.ENDGAME_GEAR.map((x) => x.id), ...tsIds, ...guideMatIds, ...bagIds.slice(0, 200),
+    ...wornIds, ...G.ENDGAME_GEAR.map((x) => x.id), ...tsIds, ...guideMatIds, ...bagIds.slice(0, 200),
     ...Object.values(fw).flatMap((bySlot) => Object.values(bySlot).flatMap((rows) => rows.map((r) => r.id))),
   ]);
   const tip = (id: number | null | undefined) => (id ? info[id] : undefined);
@@ -132,25 +133,8 @@ async function buildState(force: boolean) {
   const ilvls = slots.map((s) => s.ilvl).filter((x): x is number => x != null);
   const avgIlvl = gearFromAddon ? (ilvls.length ? Math.round(ilvls.reduce((a, b) => a + b, 0) / ilvls.length) : null) : ch?.averageIlvl ?? null;
 
-  // ---------- Crafts de travail du cuir qui améliorent l'équipement ----------
   const lwRank = profsRaw.find((p) => PROF_SLUG[p.name] === "leatherworking")?.rank ?? null;
-  type Up = { slot: string; name: string; url: string; need: number; ilvl: number; gain: number; bonus: string; now: boolean; current: string; icon: string | null };
-  let upgrades: Up[] = [];
-  for (const id of G.LW_GEAR) {
-    const d = info[id];
-    if (!d?.name || !d.slot || !d.req || !SLOT_FR[d.slot]) continue;
-    if (!d.hunterOk || (d.agi === 0 && !G.KEEP_NO_AGI.has(id))) continue;
-    const need = d.type === "Mailles" ? Math.max(d.req, 40) : d.req;
-    if (need > level + 6) continue;
-    const cur = eq[d.slot];
-    const gain = (d.ilvl ?? 0) - (cur?.ilvl ?? 0);
-    if (gain <= 0) continue;
-    upgrades.push({ slot: SLOT_FR[d.slot], name: d.name, url: `${WH}item=${id}`, need, ilvl: d.ilvl ?? 0, gain, bonus: d.bonus.join(", "),
-      now: need <= level, current: cur?.name ?? "— vide —", icon: iconUrl(d.icon, "medium") });
-  }
-  upgrades.sort((a, b) => Number(!a.now) - Number(!b.now) || b.gain - a.gain);
-  const seenUp = new Set<string>();
-  upgrades = upgrades.filter((u) => { const k = `${u.slot}|${u.now}`; if (seenUp.has(k)) return false; seenUp.add(k); return true; });
+  // Les crafts qui améliorent l'équipement sont calculés plus bas, pour chaque métier appris (voir gearCrafts)
 
   // ---------- Paliers d'équipement (Timesaver JcE + variante JcJ foreverwow) ----------
   const wornSet = new Set(Object.values(eq).map((e) => e.id));
@@ -268,6 +252,25 @@ async function buildState(force: boolean) {
   }
   const profKnown = profsRaw.length > 0;
 
+  // ---------- Crafts qui améliorent l'équipement, pour chaque métier de fabrication appris ----------
+  // Sans addon on ne connaît pas les métiers : on part du travail du cuir, le métier prévu pour ce personnage
+  const craftList = (profsRaw.length ? profsRaw : [{ name: "Travail du cuir", rank: 300, max: 300 }])
+    .filter((p) => SKILL_LINE[p.name] && !["skinning", "mining", "herbalism", "fishing", "cooking", "first-aid"].includes(PROF_SLUG[p.name] ?? ""));
+  let gearGroups: GearCraftGroup[] = [];
+  try {
+    if (w) gearGroups = await gearCrafts({
+      w, cls: classToken(ad?.class || ch?.className), level, prices: prices.byId,
+      profs: craftList.map((p) => ({ name: p.name, rank: p.rank })),
+      known: Object.fromEntries(craftList.map((p) => [p.name, ad?.recipes?.[p.name] ? new Set(ad.recipes[p.name].list.map((r) => r.id)) : null])),
+      equipped: Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, { ilvl: v.ilvl, name: v.name }])),
+    });
+  } catch (e) {
+    console.error("[forever] crafts d'équipement :", e);
+  }
+  // Vue à plat pour l'accueil et les actions : le meilleur par emplacement, tous métiers confondus
+  const upgrades = gearGroups.flatMap((g) => g.items).sort((a, b) => Number(b.now) - Number(a.now) || b.gain - a.gain)
+    .map((x) => ({ ...x, need: x.req }));
+
   // ---------- Inventaire : valeur des sacs (marchand) et prix de l'HV Forever ----------
   const ahOf = (id: number) => prices.byId.get(id) ?? null;
   const bagValue = ad ? Object.entries(ad.bags).reduce((a, [id, n]) => a + (info[+id]?.sell ?? 0) * n, 0) : null;
@@ -336,8 +339,10 @@ async function buildState(force: boolean) {
       detail: `${st.known ? "" : `Recette à apprendre (dès ${st.learnAt}). `}${miss.length ? `À acheter : ${miss.map((m) => `${m.n - m.have} ${m.name}`).join(", ")}` : "Tu as tout en stock"}${st.net < 0 ? ` · rapporte ≈ ${Math.round(-st.net / 100)} pa à la revente` : ` · coût net ≈ ${Math.round(st.net / 100)} pa`}`,
       tone: st.known ? "ok" : "info" });
   }
-  const nowUp = upgrades.find((u) => u.now);
-  if (nowUp) actions.push({ quoi: `Crafter ${nowUp.name}`, detail: `${nowUp.slot} : +${nowUp.gain} niveaux d'objet (${nowUp.bonus}), remplace ${nowUp.current}`, tag: "Craft" });
+  // Meilleur craft d'équipement faisable maintenant (de préférence une recette déjà apprise)
+  const nowUp = upgrades.find((u) => u.now && u.known) ?? upgrades.find((u) => u.now && u.canLearn) ?? upgrades.find((u) => u.now);
+  if (nowUp) actions.push({ quoi: `Crafter ${nowUp.name} (${nowUp.prof.toLowerCase()})`, tag: "Craft",
+    detail: `${nowUp.slot} : +${nowUp.gain} niveaux d'objet${nowUp.bonus ? ` (${nowUp.bonus})` : ""}, remplace ${nowUp.current}${nowUp.known ? "" : nowUp.canLearn ? " · recette à apprendre" : ` · métier ${nowUp.skillNeeded} requis`}` });
   const empty = slots.filter((s) => s.id == null).map((s) => s.slotFr);
   if (empty.length) actions.push({ quoi: "Remplir les emplacements vides", detail: `${empty.join(", ")} : quêtes et hôtel des ventes`, tag: "Équipement", tone: "warn" });
   const nxt = paliers.find((p) => p.next);
@@ -368,7 +373,7 @@ async function buildState(force: boolean) {
       zone: ad?.zone || null, subzone: ad?.subzone || null, x: ad?.x ?? null, y: ad?.y ?? null, played: ad?.played ?? null,
       stats: ch?.stats ?? {}, bagFree: ad?.bagFree ?? null, bagSlots: ad?.bagSlots ?? null,
     },
-    slots, talents, upgrades, paliers, farmPalier, gearSource: gearFromAddon ? "addon" : "armory",
+    slots, talents, upgrades, gearGroups, paliers, farmPalier, gearSource: gearFromAddon ? "addon" : "armory",
     profs, profKnown, leather, bagValue,
     quests: ad?.quests ?? [], reps: ad?.reps ?? [],
     history, perDay, eta60,
