@@ -63,7 +63,14 @@ export async function tips(ids: number[]): Promise<Record<number, Tip>> {
   const uniq = [...new Set(ids.filter(Boolean))];
   const res = await pool(uniq, 8, async (id) => {
     const r = await cached<Tip>(`tip:${id}`, 14 * 24 * H, () => loadTip(id));
-    return r.value ?? ({ id, name: null, sell: 0, req: null, ilvl: null, slot: null, type: null, hunterOk: true, agi: 0, sta: 0, str: 0, int: 0, dps: 0, bonus: [], err: r.error ?? "" } as Tip);
+    const t = r.value ?? ({ id, name: null, sell: 0, req: null, ilvl: null, slot: null, type: null, hunterOk: true, agi: 0, sta: 0, str: 0, int: 0, dps: 0, bonus: [], err: r.error ?? "" } as Tip);
+    // Nom pas encore traduit sur Wowhead Forever ("[Eyegouger]") : l'objet vient de Classic, où il l'est ("Arrache-yeux")
+    if (t.name?.startsWith("[")) {
+      const fr = await cached<string | null>(`tipfr:${id}`, 30 * 24 * H, async () =>
+        JSON.parse(await getText(`https://nether.wowhead.com/classic/tooltip/item/${id}?locale=2`, 15000)).name ?? null);
+      if (fr.value && !fr.value.startsWith("[")) return { ...t, name: fr.value };
+    }
+    return t;
   });
   return Object.fromEntries(res.map((t) => [t.id, t]));
 }

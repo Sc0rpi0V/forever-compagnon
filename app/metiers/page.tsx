@@ -26,7 +26,33 @@ function Prof({ p, known }: { p: ProfView; known: boolean }) {
         </tbody></table>
       )}
 
-      {cur && (
+      {p.plan && p.plan.length > 0 && (
+        <>
+          <div className="sub">Plan le moins cher jusqu&apos;à {p.planTarget} <span className="faint">(données du jeu + prix HV du jour)</span></div>
+          <table className="t"><tbody>{p.plan.slice(0, 8).map((st, i) => (
+            <tr key={i} className={i === 0 ? "hl" : ""}>
+              <td className="muted" style={{ width: 78 }}>{st.from}–{st.to}</td>
+              <td>
+                <a className={`d${st.color}`} href={`${WH}spell=${st.spell}`} target="_blank" rel="noopener">{st.name}</a> × <b>{st.crafts}</b>
+                {!st.known && <> <Badge tone="info">à apprendre dès {st.learnAt}</Badge></>}
+                <div className="mats" style={{ marginTop: 3 }}>{st.mats.map((m) => (
+                  <span key={m.id} className={m.have >= m.n ? "okk" : "miss"} title={m.price != null ? `${money(m.price)} l'unité${m.vendor ? " (marchand)" : " (HV)"}` : "prix inconnu"}>
+                    {m.n} {m.name} <span className="faint">({m.have})</span>
+                  </span>
+                ))}</div>
+              </td>
+              <td className="num">{st.unknownPrice ? <span className="faint">prix ?</span> : <span className={st.net < 0 ? "good" : ""}>{st.net < 0 ? `+${money(-st.net, true)}` : money(st.net, true)}</span>}
+                <div className="faint">{st.net < 0 ? "gain à la revente" : "coût net"}</div></td>
+            </tr>
+          ))}</tbody></table>
+          <p className="faint" style={{ margin: "6px 0 0" }}>
+            Total {p.planNet != null && p.planNet < 0 ? `≈ +${money(-p.planNet, true)} de bénéfice` : `≈ ${money(p.planNet ?? 0, true)} de coût net`} (composants au prix HV le plus bas, fil/sel/teintures au prix marchand, objets revendus au marchand).
+            Recettes proposées : celles que tu connais et celles du maître ou des marchands (guide Wowhead). Crafts = nombre espéré selon la chance de point (orange 100 %, puis décroissante jusqu&apos;au gris). Entre parenthèses : ce que tu as en sacs + banque.
+          </p>
+        </>
+      )}
+
+      {!p.plan?.length && cur && (
         <>
           <div className="sub">Étape en cours ({cur.from}–{cur.to})</div>
           <p style={{ margin: "0 0 6px" }}>
@@ -41,7 +67,7 @@ function Prof({ p, known }: { p: ProfView; known: boolean }) {
           </div>
         </>
       )}
-      {next.length > 0 && (
+      {!p.plan?.length && next.length > 0 && (
         <>
           <div className="sub">Ensuite</div>
           <table className="t"><tbody>{next.map((x, i) => (
@@ -50,7 +76,21 @@ function Prof({ p, known }: { p: ProfView; known: boolean }) {
         </>
       )}
 
-      {p.recipes && (
+      {p.now && p.now.length > 0 && (
+        <>
+          <div className="sub">Recettes qui font monter à {p.rank} <span className="faint">(couleurs calculées d&apos;après les données du jeu)</span></div>
+          <table className="t"><tbody>{p.now.slice(0, 10).map((r) => (
+            <tr key={r.spell} className={r.known ? "" : "dim"}>
+              <td><a className={`d${r.color}`} href={`${WH}spell=${r.spell}`} target="_blank" rel="noopener">{r.name}</a>{!r.known && <span className="faint"> · pas apprise</span>}</td>
+              <td className="faint">{DIFF[r.color]} ({Math.round(r.chance * 100)} %)</td>
+              <td className="num">{r.costPerPoint == null ? <span className="faint">prix ?</span> : r.costPerPoint < 0 ? <span className="good">+{money(-r.costPerPoint, true)}/pt</span> : `${money(r.costPerPoint, true)}/pt`}</td>
+              <td className="num">{r.craftable > 0 ? <Badge tone="ok">{r.craftable} faisable(s)</Badge> : <span className="faint">manque des matières</span>}</td>
+            </tr>
+          ))}</tbody></table>
+        </>
+      )}
+
+      {!p.now?.length && p.recipes && (
         <>
           <div className="sub">Tes recettes qui font monter <span className="faint">(lues en jeu {ago(p.recipesAt)})</span></div>
           {p.recipes.length ? (
