@@ -211,6 +211,13 @@ function combatLogs(logsDir: string): { file: string; mtime: number }[] {
   }
 }
 
+function combatOpenedAt(file: string): number | null {
+  const m = /WoWCombatLog-(\d{2})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})\.txt$/i.exec(file);
+  if (!m) return null;
+  const t = new Date(2000 + +m[3], +m[1] - 1, +m[2], +m[4], +m[5], +m[6]).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
 export function readCombat(file: string): { t: number; mob: string }[] {
   let st: fs.Stats;
   try { st = fs.statSync(file); } catch { gc.__foreverCombat = undefined; return []; }
@@ -394,6 +401,9 @@ export async function getLive() {
       exists: logExists, mtime: logMtime, active: !!(logMtime && Date.now() - logMtime < 10 * 60_000),
       size: (logExists ? fs.statSync(file).size : 0) + (combatExists ? fs.statSync(combatFile).size : 0),
       combat: combatExists, combatMtime,
+      // WoW écrit le journal de combat sur le disque toutes les 5 min à partir de son ouverture (mesuré) :
+      // heure d'ouverture lue dans le nom du fichier (WoWCombatLog-MMJJAA_HHMMSS.txt), pour le compte à rebours
+      combatOpened: proc && combatExists ? combatOpenedAt(combatFile) : null,
       // Jeu lancé mais rien d'écrit depuis 2 min (ou depuis le lancement) : le journal de combat est-il seulement ouvert ?
       open: proc && (!combatMtime || combatMtime < proc.since || Date.now() - combatMtime > 2 * 60_000) ? logOpenBy(proc.pid, combatFile) : proc ? true : null,
     },

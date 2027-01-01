@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { pickView, VIEWS } from "@/lib/views";
 import { Badge, Bar, BarChart, Empty, fmtDate, fmtInt, Kpi, LineChart, money } from "./ui";
-import { useLive } from "./LiveBar";
+import { FlushCountdown, useLive } from "./LiveBar";
 
 const dur = (h: number) => { const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
 const hhmm = (t: number) => new Date(t).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -38,6 +38,7 @@ export function LiveDetails() {
               {s.hours ? dur(s.hours) : ""}{l.zone ? ` · ${l.zone}` : ""}
               {l.running && l.log.open === false ? "" : l.running && !l.log.active ? " · le journal n'a rien reçu depuis 10 min (pause, ou /reload en jeu)" : ""}
             </div>
+            {l.running && l.log.open !== false && <div className="faint"><FlushCountdown l={l} long /></div>}
           </div>
         </div>
         <button className="btn" disabled={busy} title="Repartir de zéro maintenant : la session actuelle est gardée dans l'historique"
@@ -50,7 +51,7 @@ export function LiveDetails() {
         <div className="banner">
           <div>
             <b>Le jeu n&apos;écrit pas le journal de combat : les mobs tués ne peuvent pas s&apos;afficher en direct</b>
-            En jeu, tape <code>/reload</code> (l&apos;addon 1.3.3 allume le journal de combat à chaque connexion), ou <code>/fc live</code> pour voir l&apos;état des journaux.
+            En jeu, tape <code>/reload</code> (l&apos;addon allume le journal de combat à chaque connexion), ou <code>/fc live</code> pour voir l&apos;état des journaux.
             Si rien ne change, vérifie que « Forever Compagnon » est coché dans la liste des addons.
           </div>
         </div>
