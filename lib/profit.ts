@@ -7,6 +7,7 @@ import { getConfig } from "./config";
 import { DATA_DIR } from "./paths";
 import { loadPrices } from "./prices";
 import { readAddonChar } from "./savedvars";
+import type { CraftSaved } from "./craftrank";
 import { unitPrice } from "./levelplan";
 import { iconUrl, PROF_SLUG, profGuide, spellTips, tips, WH } from "./sources";
 import { loadWago, recipeColor, SKILL_LINE } from "./wago";
@@ -33,6 +34,7 @@ export type CustomRow = { key: string; name: string; matPer: number; threadQty: 
 export type ProfitSaved = {
   material?: number; stock?: number | null; price?: number | null; ahCut?: boolean; priceMode?: "min" | "median" | "vendor";
   rows?: Record<string, RowEdit>; custom?: CustomRow[];
+  craft?: Partial<CraftSaved>;   // réglages du classement des crafts
 };
 
 const FILE = () => path.join(DATA_DIR, "profit.json");
@@ -46,9 +48,10 @@ export function getProfitSaved(): ProfitSaved {
       custom: [{ key: "x-cape", name: "Cape d'homme des collines", matPer: 5, threadQty: 2, threadPrice: 90, other: 0, sell: 1027 }] };
   }
 }
+// Fusionne avec ce qui est enregistré : chaque calculateur n'envoie que ses propres réglages
 export function saveProfit(s: ProfitSaved) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(FILE(), JSON.stringify(s, null, 2));
+  fs.writeFileSync(FILE(), JSON.stringify({ ...getProfitSaved(), ...s }, null, 2));
 }
 
 export async function profitData() {

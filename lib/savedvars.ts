@@ -165,7 +165,7 @@ export function installAddon(srcDir: string, wowDir: string): { ok: boolean; mes
   if (!fs.existsSync(path.join(wowDir, "Interface", "AddOns"))) return { ok: false, message: `Dossier AddOns introuvable dans ${wowDir}` };
   const src = path.join(srcDir, "ForeverCompagnon");
   if (!fs.existsSync(src)) return { ok: false, message: "Addon absent de l'app" };
-  const same = ["ForeverCompagnon.toc", "ForeverCompagnon.lua"].every((f) => {
+  const same = ["ForeverCompagnon.toc", "ForeverCompagnon.lua", "Craft.lua"].every((f) => {
     try { return fs.readFileSync(path.join(src, f), "utf8") === fs.readFileSync(path.join(target, f), "utf8"); } catch { return false; }
   });
   if (same) return { ok: true, message: "Addon déjà à jour" };

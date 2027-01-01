@@ -164,6 +164,9 @@ label.f { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; co
 .livebar .bar { height: 6px; }
 
 /* ---------- Calculateur ---------- */
+.segmented { display: inline-flex; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.segmented a { padding: 6px 14px; border-radius: 7px; color: var(--muted); font-size: 13px; }
+.segmented a.on { background: var(--panel-3); color: var(--fg); }
 .input.mini { height: 28px; padding: 0 7px; font-size: 12.5px; }
 .input.num { text-align: right; }
 select.input { appearance: auto; }
