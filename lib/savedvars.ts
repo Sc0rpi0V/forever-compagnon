@@ -47,7 +47,31 @@ function readLua(file: string) {
   return { vars: parseSavedVariables(src), mtime: fs.statSync(file).mtimeMs };
 }
 
-const sameName = (a: string, b: string) => a.toLowerCase().replace(/[\s-]/g, "") === b.toLowerCase().replace(/[\s-]/g, "");
+const norm = (x: string) => x.toLowerCase().replace(/[\s-]/g, "");
+const sameName = (a: string, b: string) => norm(a) === norm(b);
+// En jeu le perso s'appelle « Ddjok », l'armurerie affiche « Ddjok Scorp » : on accepte le premier mot
+const matchesChar = (inGame: string, configured: string) =>
+  !!inGame && (sameName(inGame, configured) || norm(configured.split(/\s+/)[0] ?? "") === norm(inGame));
+
+const CAPS = [75, 150, 225, 300];
+
+// À la déconnexion, les anciennes versions de l'addon écrasaient or, XP, métiers et sacs par des valeurs vides.
+// On reprend alors la dernière photo valide de l'historique (et on écarte les photos vides).
+function repairWiped(ch: AddonChar) {
+  ch.history = ch.history.filter((h) => h.xpMax > 0 || Object.keys(h.p).length > 0);
+  const wiped = ch.xpMax === 0 && ch.level < 60;
+  const good = [...ch.history].reverse().find((h) => h.xpMax > 0);
+  if (wiped && good) {
+    ch.level = good.lvl; ch.xp = good.xp; ch.xpMax = good.xpMax;
+    if (!ch.money) ch.money = good.money;
+  }
+  if (!ch.professions.length && good && Object.keys(good.p).length) {
+    ch.professions = Object.entries(good.p).map(([name, rank]) => ({
+      name, rank, max: ch.recipes[name]?.max || CAPS.find((c) => rank < c) || 300,
+    }));
+  }
+  return ch;
+}
 
 export function savedVarsFiles(wowDir: string) {
   return accountDirs(wowDir).flatMap((d) => ["ForeverCompagnon.lua", "NaowhForever.lua"].map((f) => path.join(d, f))).filter((f) => fs.existsSync(f));
@@ -65,7 +89,7 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
       const db = vars.ForeverCompagnonDB as LuaTable | undefined;
       for (const [key, raw] of Object.entries((db?.chars as LuaTable) || {})) {
         const c = raw as LuaTable;
-        if (!sameName(s(c.name), name)) continue;
+        if (!matchesChar(s(c.name), name)) continue;
         const gear: Record<number, number> = {};
         for (const [slot, g] of Object.entries((c.gear as LuaTable) || {})) gear[+slot] = n((g as LuaTable).id);
         const recipes: AddonChar["recipes"] = {};
@@ -90,6 +114,7 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
           strings: Object.fromEntries(Object.entries((db?.strings as LuaTable) || {}).filter(([, v]) => typeof v === "string")) as Record<string, string>,
           updated: n(c.updated), fileMtime: mtime, source: "addon",
         };
+        repairWiped(ch);
         if (!best || ch.updated > best.updated) best = ch;
       }
     } catch (e) {
@@ -107,7 +132,7 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
       const alts = ((vars.NaowhForeverDB as LuaTable)?.alts ?? findKey(vars, "alts")) as LuaTable | undefined;
       for (const [realm, chars] of Object.entries(alts || {})) {
         for (const [cname, raw] of Object.entries((chars as LuaTable) || {})) {
-          if (!sameName(cname, name)) continue;
+          if (!matchesChar(cname, name) && !matchesChar(name, cname)) continue;
           const c = raw as LuaTable;
           const ch: AddonChar = {
             key: `${realm}|${cname}`, name: cname, realm: realm.replace(/-(Alliance|Horde)$/, ""), class: s(c.class),
