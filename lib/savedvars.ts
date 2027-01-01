@@ -5,6 +5,7 @@ import { list, parseSavedVariables, type LuaTable, type LuaValue } from "./lua";
 // Données exportées par l'addon ForeverCompagnon (écrites par WoW à la déconnexion ou après /reload)
 export type AddonProf = { name: string; rank: number; max: number; bonus?: number; line?: number };
 export type AddonRecipe = { id: number; name: string; diff: number; n: number; item?: number; qty?: number; mats?: { id: number; n: number }[] };
+export type AddonTalentTab = { name: string; points: number; list: { n: string; r: number }[] };
 export type AddonChar = {
   key: string; name: string; realm: string; faction?: string; class?: string; race?: string;
   level: number; xp?: number; xpMax?: number; rested?: number; money?: number;
@@ -21,6 +22,7 @@ export type AddonChar = {
   xpByLevel: Record<number, number>;      // XP nécessaire par niveau, vue en jeu
   strings: Record<string, string>;        // textes localisés du jeu (pour lire WoWChatLog.txt)
   gameItems: Record<number, GameItem>;    // objets vérifiés en jeu par l'addon (nom français exact ou introuvable)
+  talents?: AddonTalentTab[];             // arbres de talents dans l'ordre du jeu (points et talents pris)
   updated: number;     // secondes (horloge du jeu)
   fileMtime: number;   // ms : date d'écriture du fichier par WoW
   source: "addon" | "naowh";
@@ -115,6 +117,8 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
           xpByLevel: counts(c.xpByLevel),
           strings: Object.fromEntries(Object.entries((db?.strings as LuaTable) || {}).filter(([, v]) => typeof v === "string")) as Record<string, string>,
           gameItems: gameItemsOf(db?.items),
+          talents: c.talents ? list<LuaTable>(c.talents).map((t) => ({ name: s(t?.name), points: n(t?.points),
+            list: list<LuaTable>(t?.list).map((x) => ({ n: s(x?.n), r: n(x?.r) })) })) : undefined,
           updated: n(c.updated), fileMtime: mtime, source: "addon",
         };
         repairWiped(ch);

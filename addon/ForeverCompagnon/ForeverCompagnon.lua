@@ -341,9 +341,35 @@ local function later(key, delay, fn)
   C_Timer.After(delay, function() pending[key] = nil; fn() end)
 end
 
+-- ---------- Talents ----------
+-- Points par arbre (dans l'ordre du jeu : 1er, 2e, 3e arbre de la classe) et talents pris, pour adapter l'équipement proposé.
+-- Les retours de GetTalentTabInfo / GetTalentInfo diffèrent selon les versions du client : on prend la 1re chaîne pour le nom.
+local function firstString(...)
+  for i = 1, select("#", ...) do local v = select(i, ...); if type(v) == "string" and v ~= "" then return v end end
+end
+local function readTalents(c)
+  if not GetNumTalentTabs or not GetNumTalents or not GetTalentInfo then return end
+  local tabs, total = {}, 0
+  for tab = 1, GetNumTalentTabs() do
+    local t = { name = GetTalentTabInfo and firstString(GetTalentTabInfo(tab)) or ("Arbre " .. tab), points = 0, list = {} }
+    for i = 1, GetNumTalents(tab) do
+      local name, _, _, _, rank = GetTalentInfo(tab, i)
+      if type(name) == "string" and type(rank) == "number" and rank > 0 then
+        t.points = t.points + rank
+        t.list[#t.list + 1] = { n = name, r = rank }
+      end
+    end
+    total = total + t.points
+    tabs[tab] = t
+  end
+  -- Lecture vide (déconnexion, personnage sans points) : on garde la précédente si elle existait
+  if total == 0 and c.talents then return end
+  c.talents = tabs
+end
+
 local function full(reason)
   local c = char()
-  readCore(c); readSkills(c); readGear(c); readInventory(c); readQuests(c); readReps(c)
+  readCore(c); readSkills(c); readGear(c); readInventory(c); readQuests(c); readReps(c); pcall(readTalents, c)
   rememberXp(c)
   pushHistory(c, reason)
 end
@@ -375,6 +401,8 @@ f:SetScript("OnEvent", function(_, event, ...)
     later("bank", 1, function() readBank(char()) end)
   elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" then
     later("recipes", 1, function() readRecipes(char()) end)
+  elseif event == "CHARACTER_POINTS_CHANGED" or event == "PLAYER_TALENT_UPDATE" then
+    later("talents", 1, function() pcall(readTalents, char()) end)
   elseif event == "TIME_PLAYED_MSG" then
     onPlayed(char(), ...)
   end
@@ -383,7 +411,7 @@ end)
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "CHAT_MSG_SKILL",
   "PLAYER_MONEY", "PLAYER_XP_UPDATE", "ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED",
   "QUEST_LOG_UPDATE", "UPDATE_FACTION", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "TRADE_SKILL_SHOW",
-  "TRADE_SKILL_LIST_UPDATE", "TIME_PLAYED_MSG" }) do
+  "TRADE_SKILL_LIST_UPDATE", "TIME_PLAYED_MSG", "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE" }) do
   pcall(f.RegisterEvent, f, e)
 end
 

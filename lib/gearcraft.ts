@@ -67,8 +67,8 @@ function wearable(wi: WItem, cls: string, level: number): { ok: boolean; minLeve
   return { ok: false, minLevel: 0 };
 }
 
-const statScore = (t: Tip, cls: string) => {
-  const w = WEIGHTS[cls] ?? {};
+const statScore = (t: Tip, cls: string, spec?: Record<string, number>) => {
+  const w: Partial<Record<string, number>> = spec ?? WEIGHTS[cls] ?? {};
   return (t.agi ?? 0) * (w.agi ?? 0) + (t.sta ?? 0) * (w.sta ?? 0) + (t.str ?? 0) * (w.str ?? 0) + (t.int ?? 0) * (w.int ?? 0);
 };
 // Total des caractéristiques principales (Esprit compris, lu dans l'infobulle)
@@ -83,8 +83,9 @@ export async function gearCrafts(opts: {
   equipped: Record<string, { ilvl: number | null; name: string }>;
   // Vérification en jeu (addon) : objet introuvable, nom exact, et signalement des objets proposés pour les faire vérifier
   game?: { missing: (id: number) => boolean; name: (id: number) => string | undefined; checked: (id: number) => void };
+  weights?: Record<string, number>;   // poids des caractéristiques selon les talents (lib/talents.ts)
 }): Promise<GearCraftGroup[]> {
-  const { w, cls, level, prices, profs, known, equipped, game } = opts;
+  const { w, cls, level, prices, profs, known, equipped, game, weights } = opts;
   if (!cls) return [];
   const groups: GearCraftGroup[] = [];
   for (const p of profs) {
@@ -124,7 +125,7 @@ export async function gearCrafts(opts: {
       if (!t.hunterOk && cls === "HUNTER") { rejected++; continue; }
       // Caractéristiques surtout inutiles pour la classe (ex. Intelligence + Esprit pour un chasseur) : écarté
       const total = statTotal(t);
-      if (total > 0 && statScore(t, cls) / total < 0.45) { rejected++; continue; }
+      if (total > 0 && statScore(t, cls, weights) / total < 0.45) { rejected++; continue; }
       let cost = 0, unknownPrice = false;
       for (const m of c.r.mats) { const up = unitPrice(w, prices, m.id); if (up.price == null) unknownPrice = true; else cost += up.price * m.n; }
       const skillNeeded = learnAt(c.r);

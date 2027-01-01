@@ -8,6 +8,7 @@ import { loadPrices } from "./prices";
 import { loadWago, SKILL_LINE, wagoBuilds } from "./wago";
 import { catalog, METAFORGE_URL, syncCatalog, type MFItem } from "./metaforge";
 import { bonusText, buildPaliers, effectiveReq, sourceText } from "./paliers";
+import { specOf } from "./talents";
 import { readAddonChar, writeCheckList, type AddonChar } from "./savedvars";
 import {
   armory, armoryPage, foreverwow, news, PROF_SLUG, profGuide, SLOT_TS, srcFr, timesaver, tips, iconUrl, WH,
@@ -202,6 +203,8 @@ async function buildState(force: boolean) {
   // ---------- Paliers depuis MetaForge (objets WoW Forever, noms français, vraies sources) ----------
   // Remplace Timesaver / foreverwow.gg dès que le catalogue est chargé (synchronisé en arrière-plan une fois par semaine)
   const cls = classToken(ad?.class || ch?.className);
+  // Spécialisation d'après les talents (addon, sinon armurerie) : elle fixe les caractéristiques recherchées
+  const spec = specOf(cls, ad?.talents, ch?.talents);
   syncCatalog(cls);
   const mf = catalog(cls);
   let palierSource: "metaforge" | "timesaver" = "timesaver";
@@ -216,7 +219,7 @@ async function buildState(force: boolean) {
     paliers.length = 0;
     // Niveau requis corrigé (manquant chez MetaForge pour ~18 % des objets) : données du client, sinon estimation
     const mfItems = mf.items.map((it) => ({ ...it, req: effectiveReq(it, witem(it.id)?.rl) }));
-    for (const p of buildPaliers(mfItems, cls ?? "HUNTER", brackets, missing)) {
+    for (const p of buildPaliers(mfItems, cls ?? "HUNTER", brackets, missing, spec)) {
       const b = p.level;
       paliers.push({ level: b, label: b === 61 ? "Pré-raid 60" : `Niveau ${b}`,
         current: b < 61 ? b <= lv0 && lv0 < b + 5 : lv0 >= 60, next: b < 61 ? b > lv0 && b - 5 <= lv0 : false,
@@ -304,6 +307,7 @@ async function buildState(force: boolean) {
       known: Object.fromEntries(craftList.map((p) => [p.name, ad?.recipes?.[p.name] ? new Set(ad.recipes[p.name].list.map((r) => r.id)) : null])),
       equipped: Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, { ilvl: v.ilvl, name: v.name }])),
       game: { missing, name: (id) => game[id]?.name, checked: (id) => proposed.add(id) },
+      weights: spec.source !== "none" ? spec.w : undefined,
     });
   } catch (e) {
     console.error("[forever] crafts d'équipement :", e);
@@ -408,7 +412,8 @@ async function buildState(force: boolean) {
   if (goldNow) actions.push({ quoi: `Or : ${goldNow.how}`, detail: `${goldNow.where} — ${goldNow.note}`, tag: "Or" });
 
   // ---------- Talents ----------
-  const talents = (ch?.talents ?? []).filter((t) => t.active).flatMap((t) => t.trees.map((x) => ({ tree: TREE_FR[x.name] ?? x.name, points: x.points })));
+  const talents = spec.source !== "none" ? spec.trees.map((t) => ({ tree: t.name, points: t.points }))
+    : (ch?.talents ?? []).filter((t) => t.active).flatMap((t) => t.trees.map((x) => ({ tree: TREE_FR[x.name] ?? x.name, points: x.points })));
 
   return {
     updated: Date.now(),
@@ -435,6 +440,7 @@ async function buildState(force: boolean) {
       verified: !!game[x.id]?.name, missing: missing(x.id) })),
     guides: G.GUIDES,
     itemCheck: { proposed: proposed.size, verified: verifiedCount, missing: missingCount, pending: checkPending, addon: ad?.source === "addon" },
+    spec: { source: spec.source, label: spec.label, main: spec.main, trees: spec.trees, addonAt: ad?.talents ? ad.updated * 1000 : null },
     paliersSource: { kind: palierSource, url: METAFORGE_URL, pages: mf.pages, have: mf.have, syncing: mf.syncing, error: mf.error, items: mf.items.length },
     game: { build: w?.build ?? null, date: w?.date ?? null, builds: (await wagoBuilds()).value ?? [], items: w ? Object.keys(w.items).length : 0, recipes: w?.recipes.length ?? 0 },
     errors: { ts: [tsBm, tsMm, tsSv].map((r) => r.error).filter(Boolean), fw: fwRes.map((r) => r.error).filter(Boolean) },

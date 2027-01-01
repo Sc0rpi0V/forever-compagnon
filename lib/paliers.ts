@@ -43,11 +43,13 @@ const RANGED_OK: Record<string, number[]> = { HUNTER: [2, 3, 18], WARRIOR: [2, 3
 const TWOH_OK: Record<string, number[]> = { HUNTER: [1, 6, 8, 10], WARRIOR: [1, 5, 6, 8, 10], PALADIN: [1, 5, 6, 8], SHAMAN: [1, 5, 10], DRUID: [5, 6, 10],
   ROGUE: [], PRIEST: [10], MAGE: [10], WARLOCK: [10] };
 
-function score(it: MFItem, w: Record<string, number>, grp: PalSlot["grp"], pvp: boolean) {
+type Wt = { w: Record<string, number>; dist: number; melee: number };
+function score(it: MFItem, wt: Wt, grp: PalSlot["grp"], pvp: boolean) {
+  const w = wt.w;
   let s = 0;
   for (const [k, v] of Object.entries(it.stats)) s += v * ((pvp && k === "sta" ? 1.5 : 0) + (w[k] ?? 0));
-  if (grp === "dist") s += it.dps * 10;      // arme à distance : les dégâts comptent beaucoup
-  if (grp === "melee") s += it.dps * 1.5;    // chasseur : l'arme de mêlée sert surtout pour ses caractéristiques
+  if (grp === "dist") s += it.dps * wt.dist;   // dégâts de l'arme : importance selon la spécialisation (talents)
+  if (grp === "melee") s += it.dps * wt.melee;
   s += it.il * 0.05;                         // départage au niveau d'objet
   return it.src.kind ? s : s * 0.85;         // source inconnue : on préfère un objet dont on sait où le trouver
 }
@@ -62,8 +64,9 @@ export function effectiveReq(it: MFItem, clientReq?: number) {
 }
 
 export type PalPick = { it: MFItem; slot: PalSlot; idx: number };
-export function buildPaliers(items: MFItem[], cls: string, brackets: number[], isMissing: (id: number) => boolean) {
-  const w = PVE[cls] ?? PVE.HUNTER;
+// spec : poids issus des talents (lib/talents.ts) ; sans talents connus, profil par défaut de la classe
+export function buildPaliers(items: MFItem[], cls: string, brackets: number[], isMissing: (id: number) => boolean, spec?: Wt | null) {
+  const w: Wt = spec && Object.keys(spec.w).length ? spec : { w: PVE[cls] ?? PVE.HUNTER, dist: cls === "HUNTER" ? 10 : 2, melee: cls === "HUNTER" ? 1.5 : 8 };
   const out: { level: number; rows: { slot: PalSlot; idx: number; pve: MFItem | null; pvp: MFItem | null }[] }[] = [];
   for (const b of brackets) {
     const cap = b === 61 ? 60 : b;

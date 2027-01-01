@@ -17,6 +17,24 @@ function C({ c }: { c: Cell | null }) {
 }
 
 // Où en est la vérification en jeu des objets proposés
+// Spécialisation utilisée pour choisir l'équipement (talents lus par l'addon, sinon par l'armurerie)
+type SpecInfo = { source: "addon" | "armory" | "none"; label: string; main: string | null; trees: { name: string; points: number }[]; addonAt: number | null };
+function SpecNote({ spec }: { spec: SpecInfo }) {
+  if (spec.source === "none") return (
+    <div className="banner info"><div>
+      <b>Talents inconnus : propositions faites pour un profil standard de ta classe</b>
+      En jeu, fais <code>/reload</code> : l&apos;addon lit tes talents et les propositions s&apos;adaptent à ta spécialisation.
+    </div></div>
+  );
+  return (
+    <p className="note">
+      <b>Adapté à tes talents : {spec.label}</b> ({spec.trees.map((t) => `${t.name} ${t.points}`).join(" · ")}).
+      Les caractéristiques recherchées et l&apos;importance des armes suivent la répartition de tes points
+      {spec.source === "addon" ? " — talents lus en jeu par l'addon (mis à jour au /reload)." : " — talents de l'armurerie, parfois en retard : fais /reload en jeu pour utiliser ceux de l'addon."}
+    </p>
+  );
+}
+
 function CheckNote({ k }: { k: { proposed: number; verified: number; missing: number; pending: number; addon: boolean } }) {
   if (!k.addon) return <div className="banner info"><div><b>Objets pas encore vérifiés en jeu</b>Les listes viennent de Timesaver et foreverwow.gg. Installe l&apos;addon (Réglages) pour que le jeu confirme chaque objet et donne son vrai nom français.</div></div>;
   return (
@@ -89,6 +107,7 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
 
       {tab === "crafts" && (
         <div className="stack">
+          <SpecNote spec={s.spec} />
           <p className="note">
             Pour chacun de tes métiers de fabrication, les objets que tu peux crafter et qui améliorent un emplacement : portables par ta classe, à ton niveau
             (ou dans les 5 prochains), comparés à ce que tu portes. Chaque objet est vérifié dans les données du client WoW Forever (wago.tools) <b>et</b> sur Wowhead Forever :
@@ -128,10 +147,11 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
       {tab === "paliers" && (
         <>
           <CheckNote k={s.itemCheck} />
+          <SpecNote spec={s.spec} />
           {s.paliersSource.kind === "metaforge" ? (
             <p className="note">
               Objets de WoW Forever issus de la base <a className="link" href={s.paliersSource.url} target="_blank" rel="noopener">MetaForge</a> ({s.paliersSource.items.toLocaleString("fr-FR")} objets
-              portables par ta classe, sources de butin réelles). <b>JcE</b> : meilleur objet pour tes caractéristiques utiles (Agilité, puissance d&apos;attaque, critique, toucher…) ;
+              portables par ta classe, sources de butin réelles). <b>JcE</b> : meilleur objet pour les caractéristiques utiles à ta spécialisation{s.spec.main ? ` (${s.spec.main})` : ""} ;
               <b> JcJ</b> : même calcul en privilégiant l&apos;Endurance. Armure portable à ton niveau (mailles au 40), objets de raid exclus du pré-raid.
               <b> Gain</b> : niveaux d&apos;objet en plus par rapport à ce que tu portes.
             </p>
