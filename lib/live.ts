@@ -134,7 +134,7 @@ export function wowProcess(wowDir: string): { pid: number; since: number } | nul
 function logOpenBy(pid: number, file: string): boolean | null {
   try {
     const out = execFileSync("lsof", ["-p", String(pid), "-Fn"], { encoding: "utf8", timeout: 3000 });
-    return out.includes(path.basename(file));
+    return out.includes(path.basename(file)) || /WoWCombatLog[^\n]*\.txt/.test(out);
   } catch {
     return null;
   }
@@ -197,6 +197,18 @@ function fields(s: string, max: number) {
     else { const e = s.indexOf(",", i); out.push(s.slice(i, e < 0 ? s.length : e)); i = e < 0 ? s.length : e + 1; }
   }
   return out;
+}
+
+// Journaux de combat : ce client en crée un par ouverture, nommé avec la date (WoWCombatLog-010127_181303.txt).
+// On lit le plus récent ; les autres sont supprimés quand le jeu est fermé.
+function combatLogs(logsDir: string): { file: string; mtime: number }[] {
+  try {
+    return fs.readdirSync(logsDir).filter((f) => /^WoWCombatLog.*\.txt$/i.test(f))
+      .map((f) => { const file = path.join(logsDir, f); return { file, mtime: fs.statSync(file).mtimeMs }; })
+      .sort((a, b) => b.mtime - a.mtime);
+  } catch {
+    return [];
+  }
 }
 
 export function readCombat(file: string): { t: number; mob: string }[] {
@@ -271,8 +283,9 @@ export async function getLive() {
 
   // Journal de combat : mobs tués en temps réel. Ceux qui sont plus récents que le journal de discussion
   // (écrit seulement au /reload) deviennent des gains d'XP estimés d'après l'XP habituelle de chaque mob.
-  const combatFile = path.join(cfg.wowDir, "Logs", "WoWCombatLog.txt");
-  const combatExists = fs.existsSync(combatFile);
+  const combatList = combatLogs(path.join(cfg.wowDir, "Logs"));
+  const combatFile = combatList[0]?.file ?? path.join(cfg.wowDir, "Logs", "WoWCombatLog.txt");
+  const combatExists = combatList.length > 0;
   const combatKills = combatExists ? readCombat(combatFile) : [];
   const combatMtime = combatExists ? fs.statSync(combatFile).mtimeMs : null;
   const lastChatT = chatEvents.length ? chatEvents[chatEvents.length - 1].t : 0;
@@ -368,7 +381,11 @@ export async function getLive() {
   if (since && sess.length) saveSession(since, end, !!proc, session);
   // Jeu fermé et journal volumineux : la session est déjà résumée, on vide le journal pour garder l'app légère
   if (!proc && logExists && fs.statSync(file).size > LOG_MAX) { fs.truncateSync(file, 0); g.__foreverTail = undefined; }
-  if (!proc && combatExists && fs.statSync(combatFile).size > COMBAT_MAX) { fs.truncateSync(combatFile, 0); gc.__foreverCombat = undefined; }
+  if (!proc && combatExists) {
+    // Jeu fermé : les anciens journaux de combat ne servent plus (les sessions sont résumées), le récent est vidé s'il est trop gros
+    for (const old of combatList.slice(1)) fs.rmSync(old.file, { force: true });
+    if (fs.statSync(combatFile).size > COMBAT_MAX) { fs.truncateSync(combatFile, 0); gc.__foreverCombat = undefined; }
+  }
 
   return {
     now: Date.now(),

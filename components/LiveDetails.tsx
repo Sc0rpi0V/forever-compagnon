@@ -1,6 +1,8 @@
 "use client";
 // Page « En direct » : la session en cours (ou la dernière), et l'historique des sessions précédentes résumées.
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { pickView, VIEWS } from "@/lib/views";
 import { Badge, Bar, BarChart, Empty, fmtDate, fmtInt, Kpi, LineChart, money } from "./ui";
 import { useLive } from "./LiveBar";
 
@@ -13,6 +15,8 @@ const clean = (t: string) => t.replace(/\|c[0-9a-f]{8}|\|r|\|H[^|]*\|h|\|h/gi, "
 
 export function LiveDetails() {
   const l = useLive();
+  // Sous-partie choisie dans la barre latérale (session, butin, activite, historique)
+  const vue = pickView(VIEWS["/direct"], useSearchParams().get("vue")).vue;
   const [busy, setBusy] = useState(false);
   if (!l) return <p className="faint">Lecture…</p>;
   const s = l.session, c = l.live;
@@ -52,6 +56,7 @@ export function LiveDetails() {
         </div>
       )}
 
+      {vue === "session" && <>
       <div className="kpis">
         <Kpi label="Durée" value={s.hours ? dur(s.hours) : "–"} sub={l.since ? `depuis ${hhmm(l.since)}` : ""} />
         <Kpi label="XP gagnée" value={`${s.xpEstimated ? "≈ " : ""}${fmtInt(s.xp)}`} sub={`${fmtInt(s.xpPerHour)} XP/h${s.levelsGained ? ` · +${s.levelsGained} niveau${s.levelsGained > 1 ? "x" : ""}` : ""}${s.xpEstimated ? ` · dont ≈ ${fmtInt(s.xpEstimated)} estimées` : ""}`} />
@@ -72,8 +77,9 @@ export function LiveDetails() {
         <div className="card"><h3>XP par tranche de 10 min</h3><BarChart bars={s.buckets.map((b) => ({ label: hhmm(b.t), value: b.xp }))} /></div>
         <div className="card"><h3>Gains par tranche de 10 min <span className="faint">(po)</span></h3><BarChart color="#d9a94e" bars={s.buckets.map((b) => ({ label: hhmm(b.t), value: b.gold / 10000 }))} fmt={(v) => v.toFixed(1).replace(".", ",")} /></div>
       </div>
+      </>}
 
-      <div className="grid" style={{ ["--min" as string]: "420px" }}>
+      {vue === "butin" && <div className="grid" style={{ ["--min" as string]: "420px" }}>
         <div className="card">
           <h3>Butin de la session</h3>
           {s.loot.length ? (
@@ -92,9 +98,9 @@ export function LiveDetails() {
               <tbody>{s.mobs.map((m) => <tr key={m.name}><td>{m.name}</td><td className="num">{m.n}</td><td className="num">{fmtInt(m.xp)}</td><td className="num muted">{fmtInt(m.xp / m.n)}</td></tr>)}</tbody></table>
           ) : <Empty>Aucun mob tué pour l&apos;instant.</Empty>}
         </div>
-      </div>
+      </div>}
 
-      <div className="grid" style={{ ["--min" as string]: "420px" }}>
+      {vue === "activite" && <div className="grid" style={{ ["--min" as string]: "420px" }}>
         <div className="card">
           <h3>Métiers, crafts et quêtes</h3>
           {s.skills.length > 0 && (<><div className="sub" style={{ marginTop: 0 }}>Points de compétence</div>
@@ -115,9 +121,9 @@ export function LiveDetails() {
             ))}</tbody></table>
           ) : <Empty>Aucun événement lu.</Empty>}
         </div>
-      </div>
+      </div>}
 
-      <h2>Historique des sessions</h2>
+      {vue === "historique" && <>
       <div className="kpis">
         <Kpi label="24 dernières heures" value={dur(today.hours)} sub={`${today.n} session(s) · ${fmtInt(today.xp)} XP · ${money(Math.round(today.gold), true)}`} />
         <Kpi label="7 derniers jours" value={dur(week.hours)} sub={`${week.n} session(s) · ${fmtInt(week.xp)} XP · ${money(Math.round(week.gold), true)}`} />
@@ -156,6 +162,7 @@ export function LiveDetails() {
           {l.addon.strings ? ` Textes du jeu lus depuis l'addon (${l.addon.strings}).` : " Textes du jeu : valeurs par défaut en attendant la sauvegarde de l'addon."}
         </p>
       </details>
+      </>}
     </div>
   );
 }
