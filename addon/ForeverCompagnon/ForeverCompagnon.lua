@@ -264,10 +264,21 @@ local function saveStrings()
   ForeverCompagnonDB.locale = GetLocale()
 end
 
--- Journal de discussion (Logs/WoWChatLog.txt) : écrit au fil de l'eau, c'est ce qui permet le suivi en direct
+-- Journal de discussion (Logs/WoWChatLog.txt) : c'est ce qui permet le suivi en direct.
+-- WoW l'écrit par paquets (et toujours au /reload) : on le ferme puis le rouvre toutes les 15 s pour forcer l'écriture.
+-- Les deux appels se font dans la même image : aucun message n'est perdu.
+local FLUSH_EVERY = 15
+local flusher
 local function liveLogging()
-  if ForeverCompagnonDB.liveOff then return end
-  if LoggingChat and not LoggingChat() then LoggingChat(true) end
+  if ForeverCompagnonDB.liveOff or not LoggingChat then return end
+  if not LoggingChat() then LoggingChat(true) end
+  if not flusher and C_Timer and C_Timer.NewTicker then
+    flusher = C_Timer.NewTicker(FLUSH_EVERY, function()
+      if ForeverCompagnonDB.liveOff or not LoggingChat() then return end
+      LoggingChat(false)
+      LoggingChat(true)
+    end)
+  end
 end
 
 local function rememberXp(c)

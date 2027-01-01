@@ -1,33 +1,28 @@
 import Link from "next/link";
 import { AddonBanner, Freshness, PageHead } from "@/components/Status";
-import { Badge, Bar, Empty, fmtInt, Item, Kpi, LineChart, money } from "@/components/ui";
+import { LiveKpis } from "@/components/LiveKpis";
+import { Badge, Empty, Item, LineChart, money } from "@/components/ui";
 import { getState } from "@/lib/state";
 
 export default async function Home() {
   const s = await getState();
   const p = s.perso;
-  const xpPct = p.xpMax ? (p.xp ?? 0) / p.xpMax : p.lvlFloat - p.level;
   const weak = s.slots.filter((x) => x.weak).length;
-  const lw = s.profs.find((x) => x.slug === "leatherworking");
-  const skin = s.profs.find((x) => x.slug === "skinning");
+  // Métier principal : le premier métier de fabrication, sinon le premier appris ; le second s'affiche en dessous
+  const main = s.profs.find((x) => x.kind === "craft") ?? s.profs[0];
+  const other = s.profs.find((x) => x !== main && x.kind !== "secondary");
   const lvlSeries = s.history.filter((h) => h.lvl != null).map((h) => [h.t, h.lvl!] as [number, number]);
   return (
     <>
       <PageHead s={s} title={p.name} sub={[`${s.profile.classe} ${s.profile.race.toLowerCase()}`, `niveau ${p.level}`, p.guild && `<${p.guild}>`, p.realm, s.profile.metiers].filter(Boolean).join(" · ")} />
       <AddonBanner s={s} />
 
-      <div className="kpis">
-        <Kpi label="Niveau" value={p.level} sub={
-          <>
-            <Bar value={xpPct} tone="xp" title={`${Math.round(xpPct * 100)} % du niveau`} />
-            <span>{p.level < 60 ? `${Math.round(xpPct * 100)} % · ${60 - p.level} niveaux avant 60` : "niveau max"}{p.rested ? ` · repos ${fmtInt(p.rested)} XP` : ""}</span>
-          </>
-        } />
-        <Kpi label="Or" value={money(p.money, true)} sub={p.money != null ? money(p.money) : "addon requis"} />
-        <Kpi label="Niveau d'objet moyen" value={fmtInt(p.ilvl)} sub={`${weak} emplacement(s) à améliorer`} tone={weak > 4 ? "warn" : undefined} />
-        <Kpi label="Travail du cuir" value={lw && s.profKnown ? `${lw.rank}/${lw.max}` : "?"} sub={lw?.capped ? `bloqué : rang ${lw.capped.next} à apprendre` : skin && s.profKnown ? `Dépeçage ${skin.rank}/${skin.max}` : "addon requis"} tone={lw?.capped ? "warn" : undefined} />
-        <Kpi label="Rythme" value={s.perDay != null ? `${s.perDay.toFixed(1).replace(".", ",")} niv./j` : "–"} sub={s.eta60 ? `60 dans ≈ ${s.eta60} jours à ce rythme` : "calculé sur 7 jours d'historique"} />
-      </div>
+      {/* Indicateurs rafraîchis en direct (niveau, XP, or, métiers) pendant que WoW tourne */}
+      <LiveKpis init={{
+        level: p.level, xp: p.xp, xpMax: p.xpMax, lvlFloat: p.lvlFloat, rested: p.rested, money: p.money, ilvl: p.ilvl, weak, perDay: s.perDay,
+        prof: main && s.profKnown ? { name: main.name, rank: main.rank, max: main.max, capped: main.capped ? `rang ${main.capped.next}` : null } : null,
+        second: other && s.profKnown ? { name: other.name, rank: other.rank, max: other.max } : null,
+      }} />
       <Freshness s={s} />
 
       <h2>À faire maintenant</h2>

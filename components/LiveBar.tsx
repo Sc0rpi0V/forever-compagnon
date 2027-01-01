@@ -7,28 +7,40 @@ import { useEffect, useRef, useState } from "react";
 import type { Live } from "@/lib/live";
 import { Bar, money } from "./ui";
 
+// Une seule interrogation partagée par tous les composants « en direct » de la page (barre, indicateurs de l'accueil…)
+const hub: { last: Live | null; subs: Set<(l: Live) => void>; timer: ReturnType<typeof setTimeout> | null; lastSave: number | null; onSave: Set<() => void> } =
+  { last: null, subs: new Set(), timer: null, lastSave: null, onSave: new Set() };
+
+async function tick() {
+  let delay = 10000;
+  try {
+    const l: Live = await fetch("/api/live", { cache: "no-store" }).then((r) => r.json());
+    hub.last = l;
+    hub.subs.forEach((f) => f(l));
+    const save = l.addon.fileMtime;
+    if (hub.lastSave != null && save != null && save !== hub.lastSave) hub.onSave.forEach((f) => f());
+    hub.lastSave = save;
+    delay = l.running ? 3000 : 30000;
+  } catch { /* app en cours de redémarrage : on réessaie */ }
+  hub.timer = hub.subs.size ? setTimeout(tick, delay) : null;
+}
+
 export function useLive() {
-  const [live, setLive] = useState<Live | null>(null);
+  const [live, setLive] = useState<Live | null>(hub.last);
   const router = useRouter();
-  const lastSave = useRef<number | null>(null);
+  const refresh = useRef(() => router.refresh());
+  refresh.current = () => router.refresh();
   useEffect(() => {
-    let stop = false, timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      try {
-        const l: Live = await fetch("/api/live", { cache: "no-store" }).then((r) => r.json());
-        if (stop) return;
-        setLive(l);
-        const save = l.addon.fileMtime;
-        if (lastSave.current != null && save != null && save !== lastSave.current) router.refresh();
-        lastSave.current = save;
-        timer = setTimeout(tick, l.running ? 3000 : 30000);
-      } catch {
-        timer = setTimeout(tick, 10000);
-      }
+    const onSave = () => refresh.current();
+    hub.subs.add(setLive);
+    hub.onSave.add(onSave);
+    if (!hub.timer) tick();
+    return () => {
+      hub.subs.delete(setLive);
+      hub.onSave.delete(onSave);
+      if (!hub.subs.size && hub.timer) { clearTimeout(hub.timer); hub.timer = null; }
     };
-    tick();
-    return () => { stop = true; clearTimeout(timer); };
-  }, [router]);
+  }, []);
   return live;
 }
 
@@ -58,7 +70,7 @@ export function LiveBar() {
       <span>{Math.round(l.session.xpPerHour).toLocaleString("fr-FR")} <span className="faint">XP/h</span></span>
       {l.toNext && <span className="faint">niveau suivant ≈ {dur(l.toNext)}</span>}
       <span>{money(Math.round(l.session.moneyPerHour + l.session.lootPerHour), true)}<span className="faint">/h</span></span>
-      {!l.log.active && <span className="warn">journal de discussion inactif : /fc live on en jeu</span>}
+      {!l.log.active && <span className="warn" title="L'addon 1.3.1 force l'écriture du journal toutes les 15 s ; sans lui, WoW ne l'écrit que par paquets ou au /reload">journal muet depuis 10 min : /reload en jeu</span>}
       <Link href="/direct" className="link" style={{ marginLeft: "auto" }}>Détails →</Link>
     </div>
   );

@@ -167,6 +167,7 @@ label.f { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; co
 .livebar .dot.on { background: var(--good); box-shadow: 0 0 0 0 rgba(99, 193, 116, 0.6); animation: pulse 2s infinite; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(99, 193, 116, 0.55); } 70% { box-shadow: 0 0 0 8px rgba(99, 193, 116, 0); } 100% { box-shadow: 0 0 0 0 rgba(99, 193, 116, 0); } }
 .livebar .bar { height: 6px; }
+.live-tag { margin-left: 6px; color: var(--good); font-size: 10px; letter-spacing: 0.04em; text-transform: none; }
 
 /* ---------- Calculateur ---------- */
 .segmented { display: inline-flex; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }

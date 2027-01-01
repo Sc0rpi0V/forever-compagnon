@@ -29,7 +29,7 @@ export function Bar({ value, tone, title }: { value: number; tone?: "good" | "in
   return <span className={`bar ${tone ?? ""}`} title={title}><span style={{ width: `${Math.max(1, Math.min(100, value * 100))}%` }} /></span>;
 }
 
-export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: "ok" | "warn" }) {
+export function Kpi({ label, value, sub, tone }: { label: ReactNode; value: ReactNode; sub?: ReactNode; tone?: "ok" | "warn" }) {
   return (
     <div className={`kpi ${tone ?? ""}`}>
       <div className="kpi-label">{label}</div>
