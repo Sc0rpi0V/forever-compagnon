@@ -125,6 +125,7 @@ export const HUNTER_PATCH = {
 export const GUIDES = [
   { label: "Wowhead WoW Forever", url: "https://www.wowhead.com/forever/fr/" },
   { label: "Données du client WoW Forever (wago.tools)", url: "https://wago.tools/db2?product=wowf" },
+  { label: "Base d'objets WoW Forever (MetaForge)", url: "https://metaforge.app/wow-forever/fr/database/items" },
   { label: "Guide travail du cuir 1-300 (Wowhead)", url: "https://www.wowhead.com/forever/fr/profession-leveling-guides/leatherworking" },
   { label: "Guide dépeçage 1-300 (RankedBoost)", url: "https://rankedboost.com/world-of-warcraft/forever/professions/skinning-leveling/" },
   { label: "Farm d'or par niveau (RankedBoost)", url: "https://rankedboost.com/world-of-warcraft/forever/gold-farming/" },

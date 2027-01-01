@@ -13,7 +13,7 @@ const Verified = ({ ok }: { ok: boolean }) => ok ? <span className="verif ok" ti
 
 function C({ c }: { c: Cell | null }) {
   if (!c) return <span className="faint">pas de meilleur choix</span>;
-  return <><Item name={c.name} url={c.url} icon={c.icon} /> {c.worn && <Badge tone="ok">porté</Badge>} <Verified ok={c.verified} /><div className="faint">{[c.bonus, c.src].filter(Boolean).join(" · ")}</div></>;
+  return <><Item name={c.name} url={c.url} icon={c.icon} /> {c.worn && <Badge tone="ok">porté</Badge>} {c.isNew && <span className="verif" title="Objet ajouté par WoW Forever (absent de Classic) : souvent sans nom français">nouveau dans Forever</span>} <Verified ok={c.verified} /><div className="faint">{[c.bonus, c.src].filter(Boolean).join(" · ")}</div></>;
 }
 
 // Où en est la vérification en jeu des objets proposés
@@ -128,7 +128,20 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
       {tab === "paliers" && (
         <>
           <CheckNote k={s.itemCheck} />
-          <p className="note"><b>JcE</b> : choix Timesaver (distance et armure = Maîtrise des bêtes, mêlée = Survie). <b>JcJ</b> : même palier en privilégiant l&apos;Endurance, objets confirmés dans Forever (foreverwow.gg). <b>Gain</b> : niveaux d&apos;objet en plus par rapport à ce que tu portes.</p>
+          {s.paliersSource.kind === "metaforge" ? (
+            <p className="note">
+              Objets de WoW Forever issus de la base <a className="link" href={s.paliersSource.url} target="_blank" rel="noopener">MetaForge</a> ({s.paliersSource.items.toLocaleString("fr-FR")} objets
+              portables par ta classe, sources de butin réelles). <b>JcE</b> : meilleur objet pour tes caractéristiques utiles (Agilité, puissance d&apos;attaque, critique, toucher…) ;
+              <b> JcJ</b> : même calcul en privilégiant l&apos;Endurance. Armure portable à ton niveau (mailles au 40), objets de raid exclus du pré-raid.
+              <b> Gain</b> : niveaux d&apos;objet en plus par rapport à ce que tu portes.
+            </p>
+          ) : (
+            <div className="banner info"><div>
+              <b>Chargement du catalogue MetaForge : {s.paliersSource.have}/{s.paliersSource.pages || "?"} pages</b>
+              {s.paliersSource.error ? `Erreur : ${s.paliersSource.error}. ` : "Environ 5 minutes la première fois (MetaForge limite à 20 requêtes par minute), puis renouvelé une fois par semaine. "}
+              En attendant, anciens choix Timesaver et foreverwow.gg : noms et sources parfois faux.
+            </div></div>
+          )}
           {s.farmPalier.length > 0 && (
             <div className="card" style={{ marginBottom: 14 }}>
               <h3>Où aller pour ton palier et le suivant</h3>

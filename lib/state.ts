@@ -6,6 +6,8 @@ import { classToken, gearCrafts, type GearCraftGroup } from "./gearcraft";
 import { levelPlan, recipesNow, type PlanStep, type RecipeNow } from "./levelplan";
 import { loadPrices } from "./prices";
 import { loadWago, SKILL_LINE, wagoBuilds } from "./wago";
+import { catalog, METAFORGE_URL, syncCatalog, type MFItem } from "./metaforge";
+import { bonusText, buildPaliers, effectiveReq, sourceText } from "./paliers";
 import { readAddonChar, writeCheckList, type AddonChar } from "./savedvars";
 import {
   armory, armoryPage, foreverwow, news, PROF_SLUG, profGuide, SLOT_TS, srcFr, timesaver, tips, iconUrl, WH,
@@ -29,6 +31,7 @@ const ARM_KEY: Record<string, string[]> = { Head: ["HEAD"], Neck: ["NECK"], Shou
 export type Worn = { slot: string; slotFr: string; id: number | null; name: string; ilvl: number | null; quality: string; icon: string | null; weak: boolean; url: string | null };
 export type Cell = { id: number; name: string; url: string; src: string; ilvl: number | null; bonus: string; sta: number; worn: boolean; gain: number | null; icon: string | null;
   verified: boolean;   // nom et existence confirmés en jeu par l'addon
+  isNew?: boolean;     // objet ajouté par WoW Forever (absent de Classic)
 };
 export type Action = { quoi: string; detail: string; tag: string; tone?: "ok" | "warn" | "info" };
 
@@ -195,8 +198,37 @@ async function buildState(force: boolean) {
     if (rows.length) paliers.push({ level: b, label: b === 61 ? "Pré-raid 60" : `Niveau ${b}`,
       current: b < 61 ? b <= lv0 && lv0 < b + 5 : lv0 >= 60, next: b < 61 ? b > lv0 && b - 5 <= lv0 : false, rows });
   }
+
+  // ---------- Paliers depuis MetaForge (objets WoW Forever, noms français, vraies sources) ----------
+  // Remplace Timesaver / foreverwow.gg dès que le catalogue est chargé (synchronisé en arrière-plan une fois par semaine)
+  const cls = classToken(ad?.class || ch?.className);
+  syncCatalog(cls);
+  const mf = catalog(cls);
+  let palierSource: "metaforge" | "timesaver" = "timesaver";
+  if (mf.complete && mf.items.length) {
+    const mfCell = (it: MFItem, eqKeys: string[], idx: number): Cell => {
+      const cur = eq[eqKeys[Math.min(idx, eqKeys.length - 1)]];
+      proposed.add(it.id);
+      return { id: it.id, name: game[it.id]?.name || it.name, url: `${WH}item=${it.id}`, src: sourceText(it), ilvl: it.il, bonus: bonusText(it),
+        sta: it.stats.sta ?? 0, worn: wornSet.has(it.id), gain: it.il - (cur?.ilvl ?? 0), icon: it.icon ? iconUrl(it.icon, "medium") : null,
+        verified: !!game[it.id]?.name, isNew: it.isNew };
+    };
+    paliers.length = 0;
+    // Niveau requis corrigé (manquant chez MetaForge pour ~18 % des objets) : données du client, sinon estimation
+    const mfItems = mf.items.map((it) => ({ ...it, req: effectiveReq(it, witem(it.id)?.rl) }));
+    for (const p of buildPaliers(mfItems, cls ?? "HUNTER", brackets, missing)) {
+      const b = p.level;
+      paliers.push({ level: b, label: b === 61 ? "Pré-raid 60" : `Niveau ${b}`,
+        current: b < 61 ? b <= lv0 && lv0 < b + 5 : lv0 >= 60, next: b < 61 ? b > lv0 && b - 5 <= lv0 : false,
+        rows: p.rows.map((r) => {
+          const pve = r.pve ? mfCell(r.pve, r.slot.eq, r.idx) : null, pvp = r.pvp ? mfCell(r.pvp, r.slot.eq, r.idx) : null;
+          return { slot: r.slot.label + (r.slot.n ? ` ${r.idx + 1}` : ""), grp: r.slot.grp, pve, pvp, same: !!(pve && pvp && pve.id === pvp.id) };
+        }) });
+    }
+    palierSource = "metaforge";
+  }
   const lieu = (src: string) => {
-    const q = /^Quête : .*\(([^)]+)\)\s*$/.exec(src);
+    const q = /\(([^)]+)\)\s*$/.exec(src); // « Butin : boss (zone) » ou « Quête : … (zone) » : la zone
     if (q) return q[1];
     if (src.startsWith("Craft")) return src;
     const m = /^(?:Butin|Marchand) : (.+)/.exec(src);
@@ -403,6 +435,7 @@ async function buildState(force: boolean) {
       verified: !!game[x.id]?.name, missing: missing(x.id) })),
     guides: G.GUIDES,
     itemCheck: { proposed: proposed.size, verified: verifiedCount, missing: missingCount, pending: checkPending, addon: ad?.source === "addon" },
+    paliersSource: { kind: palierSource, url: METAFORGE_URL, pages: mf.pages, have: mf.have, syncing: mf.syncing, error: mf.error, items: mf.items.length },
     game: { build: w?.build ?? null, date: w?.date ?? null, builds: (await wagoBuilds()).value ?? [], items: w ? Object.keys(w.items).length : 0, recipes: w?.recipes.length ?? 0 },
     errors: { ts: [tsBm, tsMm, tsSv].map((r) => r.error).filter(Boolean), fw: fwRes.map((r) => r.error).filter(Boolean) },
   };

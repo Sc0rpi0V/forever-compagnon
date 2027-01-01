@@ -32,7 +32,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 .map((p) => ({ vue: profView(p.name, p.slug), label: p.name }))} />
             </Suspense>
             <div className="side-foot">
-              <span>Données : armurerie WoW Forever, addon en jeu, Wowhead, Timesaver, foreverwow.gg</span>
+              <span>Données : armurerie WoW Forever, addon en jeu, Wowhead, wago.tools, foreverwow.gg</span>
+              {/* Crédit demandé par les conditions d'utilisation de l'API MetaForge */}
+              <span>Objets : <a className="link" href="https://metaforge.app/wow-forever" target="_blank" rel="noopener">MetaForge (metaforge.app)</a></span>
               <span>Non affilié à Blizzard Entertainment</span>
             </div>
           </aside>

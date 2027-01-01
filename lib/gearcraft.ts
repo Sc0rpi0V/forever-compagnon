@@ -48,6 +48,13 @@ export function classToken(raw?: string | null) {
   return CLASS_BIT[raw.toUpperCase()] ? raw.toUpperCase() : CLASS_TOKEN[raw] ?? null;
 }
 
+// Niveau à partir duquel une classe porte ce type d'armure (null : jamais) ; 0 = objets sans type (cape, bijou…)
+export function armorMinLevel(cls: string, sub: number): number | null {
+  if (sub === 0) return 0;
+  const a = ARMOR[cls]?.find(([s]) => s === sub);
+  return a ? a[1] : null;
+}
+
 // Peut-on porter cet objet ? (classe, armure, arme à distance, niveau où l'armure s'apprend)
 function wearable(wi: WItem, cls: string, level: number): { ok: boolean; minLevel: number } {
   if (wi.ac > 0 && !(wi.ac & CLASS_BIT[cls])) return { ok: false, minLevel: 0 };
