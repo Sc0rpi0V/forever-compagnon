@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { headers } from "next/headers";
+import { Suspense } from "react";
 import { LiveBar } from "@/components/LiveBar";
 import { Nav } from "@/components/Nav";
 import { getState } from "@/lib/state";
@@ -24,7 +25,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               {p.avatar && <img src={p.avatar} alt="" />}
               <div><b>{p.name}</b><span>Niveau {p.level} · {s.profile.classe}</span></div>
             </div>
-            <Nav />
+            {/* useSearchParams (sous-menus) exige une frontière Suspense */}
+            <Suspense fallback={<nav className="nav" />}><Nav /></Suspense>
             <div className="side-foot">
               <span>Données : armurerie WoW Forever, addon en jeu, Wowhead, Timesaver, foreverwow.gg</span>
               <span>Non affilié à Blizzard Entertainment</span>

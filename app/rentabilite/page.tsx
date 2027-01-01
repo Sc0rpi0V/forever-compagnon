@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { CraftRanking } from "@/components/CraftRanking";
 import { ProfitCalc } from "@/components/ProfitCalc";
 import { ago } from "@/components/ui";
@@ -17,7 +16,7 @@ export default async function Rentabilite({ searchParams }: { searchParams: Prom
     <>
       <div className="page-head">
         <div>
-          <h1>Rentabilité</h1>
+          <h1>Rentabilité · {vue === "crafts" ? "Classement des crafts" : "Vendre ou transformer mon cuir"}</h1>
           <p>{vue === "crafts"
             ? "Quels crafts rapportent le plus ? Tes recettes classées avec les prix de l'HV du jour, comme dans ton classeur de craft."
             : "Vendre ton cuir tel quel ou le transformer ? Ton calculateur Excel, prérempli avec ton stock, les prix de l'HV et les recettes."}</p>
@@ -26,10 +25,6 @@ export default async function Rentabilite({ searchParams }: { searchParams: Prom
           Prix HV Forever (Europe, Alliance) {ago(pricesAt)}{d?.game ? ` · recettes du client ${d.game.build}` : ""}
           {c && !c.recipesRead.length ? " · ouvre ton métier en jeu pour lire tes recettes" : ""}
         </span>
-      </div>
-      <div className="segmented" style={{ marginBottom: 16 }}>
-        <Link href="/rentabilite" className={vue === "crafts" ? "on" : ""}>Classement des crafts</Link>
-        <Link href="/rentabilite?vue=cuir" className={vue === "cuir" ? "on" : ""}>Vendre ou transformer mon cuir</Link>
       </div>
       {c && <CraftRanking rows={c.rows} saved={c.saved} />}
       {d && <ProfitCalc materials={d.materials} saved={d.saved} hasAddon={d.addon === "addon"} />}

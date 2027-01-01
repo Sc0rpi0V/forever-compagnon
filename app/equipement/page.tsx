@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Freshness, PageHead } from "@/components/Status";
 import { Badge, Empty, fmtInt, Item, money } from "@/components/ui";
 import { getState, QUAL_FR, type Cell } from "@/lib/state";
@@ -25,14 +24,13 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
   const nCrafts = s.gearGroups.reduce((a, g) => a + g.items.length, 0);
   return (
     <>
-      <PageHead s={s} title="Équipement" sub="Ce que tu portes, ce que tes métiers peuvent fabriquer pour toi, le meilleur choix à chaque palier et la fin de jeu." />
-      <div className="segmented" style={{ marginBottom: 18 }}>
-        {TABS.map(([k, label]) => (
-          <Link key={k} href={k === "porte" ? "/equipement" : `/equipement?vue=${k}`} className={tab === k ? "on" : ""}>
-            {label}{k === "crafts" && nCrafts ? ` (${nCrafts})` : ""}
-          </Link>
-        ))}
-      </div>
+      {/* Les sous-parties se choisissent dans le sous-menu « Équipement » de la barre latérale */}
+      <PageHead s={s} title={`Équipement · ${TABS.find(([k]) => k === tab)![1]}`} sub={{
+        porte: "Ce que tu portes, tes caractéristiques et tes talents.",
+        crafts: `Ce que tes métiers peuvent fabriquer pour t'améliorer${nCrafts ? ` : ${nCrafts} proposition(s)` : ""}.`,
+        paliers: "Le meilleur choix à chaque palier de 5 niveaux, en JcE et en JcJ.",
+        fin: "L'équipement de fin de jeu à viser.",
+      }[tab]} />
 
       {tab === "porte" && (
         <div className="grid" style={{ ["--min" as string]: "360px" }}>
