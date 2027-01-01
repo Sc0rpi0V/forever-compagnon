@@ -23,7 +23,7 @@ export function parseMoney(s: string): number | null {
   return ok ? Math.round(total) : null;
 }
 
-function MoneyInput({ value, onChange, width = 92 }: { value: number; onChange: (v: number) => void; width?: number }) {
+export function MoneyInput({ value, onChange, width = 92 }: { value: number; onChange: (v: number) => void; width?: number }) {
   const [txt, setTxt] = useState<string | null>(null);
   return (
     <input className="input mini" style={{ width }} value={txt ?? money(value)} title="Ex. 1po 2pa 3pc, 1a50 ou 150 (cuivre)"
@@ -32,7 +32,7 @@ function MoneyInput({ value, onChange, width = 92 }: { value: number; onChange: 
       onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
   );
 }
-function NumInput({ value, onChange, width = 56 }: { value: number; onChange: (v: number) => void; width?: number }) {
+export function NumInput({ value, onChange, width = 56 }: { value: number; onChange: (v: number) => void; width?: number }) {
   return <input className="input mini num" style={{ width }} type="number" min={0} value={value} onChange={(e) => onChange(Math.max(0, Math.floor(+e.target.value || 0)))} />;
 }
 

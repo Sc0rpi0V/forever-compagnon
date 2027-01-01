@@ -330,6 +330,16 @@ end
 SLASH_FOREVERCOMPAGNON1 = "/fc"
 SlashCmdList.FOREVERCOMPAGNON = function(msg)
   msg = (msg or ""):lower()
+  if msg == "craft" or msg == "rentabilite" or msg == "rentabilité" then
+    if ForeverCompagnonCraft then ForeverCompagnonCraft.Toggle() end
+    return
+  end
+  local pct = msg:match("^commission%s+(%d+)")
+  if pct then
+    if ForeverCompagnonCraft then ForeverCompagnonCraft.SetCommission(tonumber(pct)) end
+    print("|cffd9a94eForever Compagnon|r : commission HV à " .. pct .. " %.")
+    return
+  end
   if msg == "live off" then
     ForeverCompagnonDB.liveOff = true
     if LoggingChat then LoggingChat(false) end
@@ -344,5 +354,6 @@ SlashCmdList.FOREVERCOMPAGNON = function(msg)
   full("manual")
   print("|cffd9a94eForever Compagnon|r : personnage relu. Tape /reload pour l'envoyer à l'app (ou déconnecte-toi).")
   print("Astuce : ouvre ton métier une fois pour exporter tes recettes, et ta banque pour son contenu.")
+  print("Rentabilité de tes crafts : /fc craft (ou le bouton « Rentabilité » de la fenêtre de métier).")
   print("Suivi en direct : " .. (ForeverCompagnonDB.liveOff and "coupé (/fc live on)" or "actif (/fc live off pour le couper)"))
 end
