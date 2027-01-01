@@ -8,7 +8,7 @@ Reprend l'esprit du dashboard « Forever » de MerciClaude, en application auton
 - **Rentabilité** : le classeur `calculateur_rentabilite_wow_forever.xlsx` en mieux. Mêmes formules (crafts possibles, cuirs restants, vente, fil, autres coûts, total après craft, écart vs vente directe), préremplies avec le stock (sacs + banque), les prix de l'HV Forever et les recettes (composants exacts lus par l'addon, sinon Wowhead). Tout est modifiable, enregistré dans `profit.json`.
 - **Progression** : courbes niveau, or et métiers, niveaux gagnés, réputations.
 - **Équipement** : porté, crafts de travail du cuir qui améliorent, paliers de 5 niveaux JcE (Timesaver) / JcJ (foreverwow.gg), fin de jeu.
-- **Métiers** : rang réel, étape du guide Wowhead 1-300 en cours, matières manquantes (sacs + banque), recettes orange/jaunes/vertes, zone de dépeçage selon ta compétence.
+- **Métiers** : plan de montée le moins cher jusqu'au plafond du rang (recettes apprises + celles du maître et des marchands, coût aux prix HV du jour, nombre de crafts espéré selon la chance de point), recettes qui font monter à ton rang avec leur couleur calculée (règle vérifiée 67/67 sur les couleurs lues en jeu), rang réel, étape du guide Wowhead 1-300 en cours, matières manquantes (sacs + banque), recettes orange/jaunes/vertes, zone de dépeçage selon ta compétence.
 - **Farm & or** : or par tranche de niveau, leveling, lieux du palier, quêtes en cours.
 - **Héritage**, **Mises à jour** (flux Blizzard), **Guides**, **Réglages** (perso suivi, dossier du jeu, addon).
 
@@ -21,6 +21,7 @@ Reprend l'esprit du dashboard « Forever » de MerciClaude, en application auton
 | NaowhForever (SavedVariables) | niveau + or | repli tant que l'addon n'a rien écrit |
 | `Logs/WoWChatLog.txt` (activé par l'addon) | XP, butin, or ramassé, points de métier, quêtes, crafts | **en direct**, écrit par WoW au fil de l'eau |
 | Processus `World of Warcraft` (`ps`) | jeu lancé ou non, début de session | en direct |
+| [wago.tools](https://wago.tools/) (tables DB2 du client `wowf`, frFR) | 19 470 objets (nom, niveau, qualité, prix d'achat et de vente marchand), 2 513 recettes (seuils de couleur, composants, objet créé) | téléchargées une fois par build (`DATA_DIR/wago/<build>.json`), vérifié le 01/01/2027 sur le build 1.60.1.71619 |
 | `NaowhForever_AuctionData/Prices.lua` + scans `ahPrices` | prix HV Forever (plus bas, médiane, nb d'annonces) | mis à jour chaque soir par NaowhForever, ou à ton scan |
 
 L'addon ne fait que lire le personnage. En jeu : `/fc`, `/fc live on|off` (journal de discussion). Ouvrir une fois le travail du cuir (recettes) et la banque (contenu).

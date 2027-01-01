@@ -16,6 +16,7 @@ export default async function Rentabilite() {
         <span className="faint">
           {d.priceCount ? `Prix HV Forever (Europe, Alliance) : ${d.priceCount.toLocaleString("fr-FR")} objets, ${ago(d.pricesAt)}` : "Prix HV indisponibles (addon NaowhForever absent)"}
           {d.recipesKnown ? ` · ${d.recipesKnown} recettes apprises lues en jeu` : " · ouvre ton métier en jeu pour lire tes recettes"}
+          {d.game ? ` · recettes et prix marchands du client ${d.game.build} (wago.tools)` : ""}
         </span>
       </div>
       <ProfitCalc materials={d.materials} saved={d.saved} hasAddon={d.addon === "addon"} />

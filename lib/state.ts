@@ -2,7 +2,9 @@
 import { getConfig } from "./config";
 import { all, run } from "./db";
 import * as G from "./guide-data";
+import { levelPlan, recipesNow, type PlanStep, type RecipeNow } from "./levelplan";
 import { loadPrices } from "./prices";
+import { loadWago, SKILL_LINE, wagoBuilds } from "./wago";
 import { readAddonChar, type AddonChar } from "./savedvars";
 import {
   armory, armoryPage, foreverwow, news, PROF_SLUG, profGuide, SLOT_TS, srcFr, timesaver, tips, iconUrl, WH,
@@ -34,6 +36,8 @@ export type ProfView = {
   guideErr: string | null;
   recipes: { name: string; diff: number; n: number; id: number }[] | null; recipesAt: number | null;
   skinZone?: (typeof G.SKIN_ZONES)[number] & { maxMob: number };
+  // Données du jeu (wago.tools) : plan de montée le moins cher aux prix HV du jour, recettes qui font monter maintenant
+  plan: PlanStep[] | null; planTarget: number | null; planNet: number | null; now: RecipeNow[] | null;
 };
 
 export type State = Awaited<ReturnType<typeof buildState>>;
@@ -97,8 +101,12 @@ async function buildState(force: boolean) {
     ...Object.values(fw).flatMap((bySlot) => Object.values(bySlot).flatMap((rows) => rows.map((r) => r.id))),
   ]);
   const tip = (id: number | null | undefined) => (id ? info[id] : undefined);
+  // Données du client (wago.tools) : noms français même quand Wowhead ne les a pas encore traduits
+  const w = await loadWago();
+  const witem = (id: number) => w?.items[id];
+  // Priorité au nom du client français : Wowhead renvoie parfois l'anglais, avec ou sans crochets
   const frname = (id: number, fallback?: string | null) => {
-    const n = tip(id)?.name || fallback || "";
+    const n = witem(id)?.n || tip(id)?.name || fallback || "";
     return n.startsWith("[") && n.endsWith("]") ? n.slice(1, -1) : n;
   };
 
@@ -109,7 +117,7 @@ async function buildState(force: boolean) {
       const key = INV[+slot];
       if (!key || !id) continue;
       const t = tip(id);
-      eq[key] = { id, ilvl: t?.ilvl ?? null, quality: QUAL[t?.quality ?? 1] ?? "COMMON", name: frname(id), icon: iconUrl(t?.icon) };
+      eq[key] = { id, ilvl: t?.ilvl ?? witem(id)?.il ?? null, quality: QUAL[t?.quality ?? witem(id)?.q ?? 1] ?? "COMMON", name: frname(id), icon: iconUrl(t?.icon) };
     }
   } else {
     for (const it of ch?.items ?? []) eq[it.slot] = { id: it.id, ilvl: it.ilvl, quality: it.quality, name: frname(it.id, it.name), icon: it.icon ?? iconUrl(tip(it.id)?.icon) };
@@ -213,6 +221,7 @@ async function buildState(force: boolean) {
 
   // ---------- Métiers ----------
   const have = (id: number) => (ad?.bags[id] ?? 0) + (ad?.bank[id] ?? 0);
+  const prices = loadPrices(cfg.wowDir, ad?.faction || ch?.faction?.replace(/^(\w)(\w+)$/, (_, a, b) => a + b.toLowerCase()) || "Alliance");
   const profs: ProfView[] = [];
   const secondary = new Set(["cooking", "first-aid", "fishing"]);
   const gatherSlugs = new Set(["skinning", "mining", "herbalism"]);
@@ -236,7 +245,21 @@ async function buildState(force: boolean) {
       guideErr: gd?.error ?? null,
       recipes: rec ? rec.list.filter((r) => r.diff <= 2).sort((a, b) => a.diff - b.diff || b.n - a.n).map((r) => ({ name: r.name, diff: r.diff, n: r.n, id: r.id })) : null,
       recipesAt: rec ? rec.t * 1000 : null,
+      plan: null, planTarget: null, planNet: null, now: null,
     };
+    const line = SKILL_LINE[p.name];
+    if (w && line && kind !== "gather" && profsRaw.length) {
+      const known = rec ? new Set(rec.list.map((r) => r.id)) : null;
+      // Recettes du guide et rang auquel il les fait (premier passage)
+      const allowed = new Map<number, number>();
+      for (const s of gd?.value ?? []) if (s.spell && !allowed.has(s.spell)) allowed.set(s.spell, s.from);
+      // Jusqu'au plafond du rang actuel, ou 300 si le plafond est déjà atteint (après le maître)
+      const target = p.rank >= p.max ? 300 : p.max || 300;
+      view.plan = levelPlan({ w, line, rank: p.rank, target, prices: prices.byId, known, allowed, onlyKnown: false, have });
+      view.planTarget = target;
+      view.planNet = view.plan.reduce((a, s) => a + s.net, 0);
+      view.now = recipesNow({ w, line, rank: p.rank, prices: prices.byId, known, allowed, have }).slice(0, 12);
+    }
     if (slug === "skinning") {
       const z = G.SKIN_ZONES.find((z) => p.rank >= z.from && p.rank < z.to) ?? G.SKIN_ZONES[G.SKIN_ZONES.length - 1];
       view.skinZone = { ...z, maxMob: G.maxSkinnableLevel(p.rank) };
@@ -246,7 +269,6 @@ async function buildState(force: boolean) {
   const profKnown = profsRaw.length > 0;
 
   // ---------- Inventaire : valeur des sacs (marchand) et prix de l'HV Forever ----------
-  const prices = loadPrices(cfg.wowDir, ad?.faction || ch?.faction?.replace(/^(\w)(\w+)$/, (_, a, b) => a + b.toLowerCase()) || "Alliance");
   const ahOf = (id: number) => prices.byId.get(id) ?? null;
   const bagValue = ad ? Object.entries(ad.bags).reduce((a, [id, n]) => a + (info[+id]?.sell ?? 0) * n, 0) : null;
   const leatherIds = new Set([2934, 2318, 783, 2319, 4232, 4234, 4235, 4304, 8169, 8170, 8171, 15417, 15408, 15412, 15414, 15415, 15416, 15410, 17012, 15407, 4233, 4236, 4231]);
@@ -298,13 +320,22 @@ async function buildState(force: boolean) {
   if (here) actions.push({ quoi: `Monter dans ${here.zone}`, detail: here.note, tag: "Leveling" });
   const lw = profs.find((p) => p.slug === "leatherworking");
   const lwStep = lw?.steps.find((s) => s.status === "current");
-  if (lw && lwStep && profKnown) {
+  if (lw && lwStep && profKnown && !lw.plan?.length) {
     const missing = lwStep.matsLeft.filter((m) => m.have < m.need);
     actions.push({ quoi: `Travail du cuir : ${lwStep.recipe} ×${lwStep.craftsLeft}`, tag: "Métiers",
       detail: missing.length ? `Il te manque ${missing.map((m) => `${m.need - m.have} ${m.name}`).join(", ")}` : `Tu as tout ce qu'il faut pour aller jusqu'à ${lwStep.to}`, tone: missing.length ? "info" : "ok" });
   }
   const skin = profs.find((p) => p.slug === "skinning");
   if (skin?.skinZone && profKnown) actions.push({ quoi: `Dépeçage : ${skin.skinZone.zone}`, detail: `Bêtes ${skin.skinZone.mobs} pour monter (tu peux dépecer jusqu'au niveau ${skin.skinZone.maxMob})`, tag: "Farm" });
+  // Plan le moins cher (données du jeu + prix HV) : première étape à faire
+  for (const p of profs) {
+    const st = p.plan?.[0];
+    if (!st || p.capped) continue;
+    const miss = st.mats.filter((m) => m.have < m.n);
+    actions.push({ quoi: `${p.name} : ${st.name} ×${st.crafts} (${st.from}→${st.to})`, tag: "Métiers",
+      detail: `${st.known ? "" : `Recette à apprendre (dès ${st.learnAt}). `}${miss.length ? `À acheter : ${miss.map((m) => `${m.n - m.have} ${m.name}`).join(", ")}` : "Tu as tout en stock"}${st.net < 0 ? ` · rapporte ≈ ${Math.round(-st.net / 100)} pa à la revente` : ` · coût net ≈ ${Math.round(st.net / 100)} pa`}`,
+      tone: st.known ? "ok" : "info" });
+  }
   const nowUp = upgrades.find((u) => u.now);
   if (nowUp) actions.push({ quoi: `Crafter ${nowUp.name}`, detail: `${nowUp.slot} : +${nowUp.gain} niveaux d'objet (${nowUp.bonus}), remplace ${nowUp.current}`, tag: "Craft" });
   const empty = slots.filter((s) => s.id == null).map((s) => s.slotFr);
@@ -346,6 +377,7 @@ async function buildState(force: boolean) {
     news: nw.value ?? [], newsErr: nw.error, hunterPatch: G.HUNTER_PATCH,
     stats: G.STATS, endgame: G.ENDGAME_GEAR.map((x) => ({ ...x, name: frname(x.id), url: `${WH}item=${x.id}`, icon: iconUrl(info[x.id]?.icon, "medium") })),
     guides: G.GUIDES,
+    game: { build: w?.build ?? null, date: w?.date ?? null, builds: (await wagoBuilds()).value ?? [], items: w ? Object.keys(w.items).length : 0, recipes: w?.recipes.length ?? 0 },
     errors: { ts: [tsBm, tsMm, tsSv].map((r) => r.error).filter(Boolean), fw: fwRes.map((r) => r.error).filter(Boolean) },
   };
 }
