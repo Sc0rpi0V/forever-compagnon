@@ -521,8 +521,10 @@ SlashCmdList.FOREVERCOMPAGNON = function(msg)
   if page then
     ForeverCompagnonDB.openApp = { t = time(), page = page ~= "" and page or nil }
     full("app")
-    print("|cffd9a94eForever Compagnon|r : ouverture de l'app… (l'interface se recharge pour la prévenir)")
-    C_Timer.After(0.5, ReloadUI)
+    -- ReloadUI n'est autorisé que dans la foulée d'une action du joueur (la commande elle-même), pas après un délai
+    if not pcall(ReloadUI) then
+      print("|cffd9a94eForever Compagnon|r : tape /reload pour ouvrir l'app.")
+    end
     return
   end
   if msg == "live off" then
