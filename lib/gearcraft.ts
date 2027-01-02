@@ -5,6 +5,7 @@ import type { Price } from "./prices";
 import { unitPrice } from "./levelplan";
 import { iconUrl, tips, WH, type Tip } from "./sources";
 import { learnAt, SKILL_LINE, type Wago, type WItem } from "./wago";
+import { canWear } from "./paliers";
 
 // InventoryType -> emplacement(s) de l'armurerie
 const INV_SLOT: Record<number, string[]> = {
@@ -39,12 +40,20 @@ export type GearCraft = {
   ilvl: number; req: number; gain: number; bonus: string; current: string;
   spell: number; recipe: string; known: boolean; rank: number; skillNeeded: number; canLearn: boolean; now: boolean;
   cost: number | null; unknownPrice: boolean;
+  verified: boolean;   // nom et existence confirmés en jeu par l'addon
 };
 export type GearCraftGroup = { prof: string; rank: number; items: GearCraft[]; checked: number; rejected: number };
 
 export function classToken(raw?: string | null) {
   if (!raw) return null;
   return CLASS_BIT[raw.toUpperCase()] ? raw.toUpperCase() : CLASS_TOKEN[raw] ?? null;
+}
+
+// Niveau à partir duquel une classe porte ce type d'armure (null : jamais) ; 0 = objets sans type (cape, bijou…)
+export function armorMinLevel(cls: string, sub: number): number | null {
+  if (sub === 0) return 0;
+  const a = ARMOR[cls]?.find(([s]) => s === sub);
+  return a ? a[1] : null;
 }
 
 // Peut-on porter cet objet ? (classe, armure, arme à distance, niveau où l'armure s'apprend)
@@ -59,8 +68,8 @@ function wearable(wi: WItem, cls: string, level: number): { ok: boolean; minLeve
   return { ok: false, minLevel: 0 };
 }
 
-const statScore = (t: Tip, cls: string) => {
-  const w = WEIGHTS[cls] ?? {};
+const statScore = (t: Tip, cls: string, spec?: Record<string, number>) => {
+  const w: Partial<Record<string, number>> = spec ?? WEIGHTS[cls] ?? {};
   return (t.agi ?? 0) * (w.agi ?? 0) + (t.sta ?? 0) * (w.sta ?? 0) + (t.str ?? 0) * (w.str ?? 0) + (t.int ?? 0) * (w.int ?? 0);
 };
 // Total des caractéristiques principales (Esprit compris, lu dans l'infobulle)
@@ -73,8 +82,12 @@ export async function gearCrafts(opts: {
   profs: { name: string; rank: number }[];
   known: Record<string, Set<number> | null>;   // recettes apprises par métier (addon), null si inconnues
   equipped: Record<string, { ilvl: number | null; name: string }>;
+  // Vérification en jeu (addon) : objet introuvable, nom exact, et signalement des objets proposés pour les faire vérifier
+  game?: { missing: (id: number) => boolean; name: (id: number) => string | undefined; checked: (id: number) => void };
+  weights?: Record<string, number>;   // poids des caractéristiques selon les talents (lib/talents.ts)
+  wearProfs?: Set<string> | null;     // armes et armures maîtrisées (addon)
 }): Promise<GearCraftGroup[]> {
-  const { w, cls, level, prices, profs, known, equipped } = opts;
+  const { w, cls, level, prices, profs, known, equipped, game, weights, wearProfs } = opts;
   if (!cls) return [];
   const groups: GearCraftGroup[] = [];
   for (const p of profs) {
@@ -90,6 +103,8 @@ export async function gearCrafts(opts: {
       if (!wi || !slots || wi.q < 1) continue;
       const wear = wearable(wi, cls, level);
       if (!wear.ok) continue;
+      // Maîtrises lues en jeu : arme ou armure que le personnage ne sait pas porter -> écartée
+      if (wearProfs && !canWear({ weapon: wi.c === 2, sub: wi.s, inv: wi.inv }, cls, level + 5, level, wearProfs)) continue;
       if (wi.rs && wi.rs !== line && !profs.some((x) => SKILL_LINE[x.name] === wi.rs)) continue; // métier requis pour le porter
       const need = Math.max(wi.rl, wear.minLevel);
       if (need > level + 5) continue;
@@ -110,15 +125,17 @@ export async function gearCrafts(opts: {
     for (const c of top) {
       const t = info[c.r.item!];
       if (!t || !t.name || t.err) { rejected++; continue; } // absent de Wowhead Forever : pas proposé
+      if (game?.missing(c.r.item!)) { rejected++; continue; } // introuvable en jeu (vérifié par l'addon)
       if (!t.hunterOk && cls === "HUNTER") { rejected++; continue; }
       // Caractéristiques surtout inutiles pour la classe (ex. Intelligence + Esprit pour un chasseur) : écarté
       const total = statTotal(t);
-      if (total > 0 && statScore(t, cls) / total < 0.45) { rejected++; continue; }
+      if (total > 0 && statScore(t, cls, weights) / total < 0.45) { rejected++; continue; }
       let cost = 0, unknownPrice = false;
       for (const m of c.r.mats) { const up = unitPrice(w, prices, m.id); if (up.price == null) unknownPrice = true; else cost += up.price * m.n; }
       const skillNeeded = learnAt(c.r);
       items.push({
-        prof: p.name, slot: SLOT_FR[c.slotKey] ?? c.slotKey, slotKey: c.slotKey, item: c.r.item!, name: c.wi.n || t.name.replace(/^\[|\]$/g, ""),
+        prof: p.name, slot: SLOT_FR[c.slotKey] ?? c.slotKey, slotKey: c.slotKey, item: c.r.item!,
+        name: game?.name(c.r.item!) || c.wi.n || t.name.replace(/^\[|\]$/g, ""), verified: !!game?.name(c.r.item!),
         url: `${WH}item=${c.r.item}`, icon: iconUrl(t.icon, "medium"), quality: QUAL[c.wi.q] ?? "COMMON",
         ilvl: c.wi.il, req: c.need, gain: c.gain,
         bonus: [t.dps ? `${t.dps.toFixed(1).replace(".", ",")} DPS` : "", ...t.bonus].filter(Boolean).join(", "), current: c.cur,
@@ -131,6 +148,7 @@ export async function gearCrafts(opts: {
     items.sort((a, b) => Number(b.now) - Number(a.now) || Number(b.known) - Number(a.known) || b.gain - a.gain);
     const seen = new Set<string>();
     const best = items.filter((x) => { const k = `${x.slot}|${x.now}`; if (seen.has(k)) return false; seen.add(k); return true; });
+    for (const x of best) game?.checked(x.item); // à faire vérifier en jeu
     groups.push({ prof: p.name, rank: p.rank, items: best, checked: top.length, rejected });
   }
   return groups;

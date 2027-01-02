@@ -6,7 +6,10 @@ import { classToken, gearCrafts, type GearCraftGroup } from "./gearcraft";
 import { levelPlan, recipesNow, type PlanStep, type RecipeNow } from "./levelplan";
 import { loadPrices } from "./prices";
 import { loadWago, SKILL_LINE, wagoBuilds } from "./wago";
-import { readAddonChar, type AddonChar } from "./savedvars";
+import { catalog, METAFORGE_URL, syncCatalog, type MFItem } from "./metaforge";
+import { bonusText, buildPaliers, effectiveReq, sourceText } from "./paliers";
+import { specOf, tabsFromTraits } from "./talents";
+import { readAddonChar, writeCheckList, type AddonChar } from "./savedvars";
 import {
   armory, armoryPage, foreverwow, news, PROF_SLUG, profGuide, SLOT_TS, srcFr, timesaver, tips, iconUrl, WH,
   type Armory, type FwRow, type ProfStep, type Tip, type TsRow,
@@ -27,7 +30,10 @@ const ARM_KEY: Record<string, string[]> = { Head: ["HEAD"], Neck: ["NECK"], Shou
   "Main Hand": ["MAIN_HAND"], "Two-Hand": ["MAIN_HAND"], "Off Hand": ["OFF_HAND"], Ranged: ["RANGED"] };
 
 export type Worn = { slot: string; slotFr: string; id: number | null; name: string; ilvl: number | null; quality: string; icon: string | null; weak: boolean; url: string | null };
-export type Cell = { id: number; name: string; url: string; src: string; ilvl: number | null; bonus: string; sta: number; worn: boolean; gain: number | null; icon: string | null };
+export type Cell = { id: number; name: string; url: string; src: string; ilvl: number | null; bonus: string; sta: number; worn: boolean; gain: number | null; icon: string | null;
+  verified: boolean;   // nom et existence confirmés en jeu par l'addon
+  isNew?: boolean;     // objet ajouté par WoW Forever (absent de Classic)
+};
 export type Action = { quoi: string; detail: string; tag: string; tone?: "ok" | "warn" | "info" };
 
 export type ProfView = {
@@ -105,9 +111,12 @@ async function buildState(force: boolean) {
   // Données du client (wago.tools) : noms français même quand Wowhead ne les a pas encore traduits
   const w = await loadWago();
   const witem = (id: number) => w?.items[id];
-  // Priorité au nom du client français : Wowhead renvoie parfois l'anglais, avec ou sans crochets
+  // Objets vérifiés en jeu par l'addon : le nom donné par le serveur fait foi, et un objet introuvable n'est pas proposé
+  const game = ad?.source === "addon" ? ad.gameItems : {};
+  const missing = (id: number | null | undefined) => !!id && !!game[id]?.missing;
+  // Priorité : nom vérifié en jeu, puis nom du client français (wago), puis Wowhead (qui renvoie parfois l'anglais)
   const frname = (id: number, fallback?: string | null) => {
-    const n = witem(id)?.n || tip(id)?.name || fallback || "";
+    const n = game[id]?.name || witem(id)?.n || tip(id)?.name || fallback || "";
     return n.startsWith("[") && n.endsWith("]") ? n.slice(1, -1) : n;
   };
 
@@ -149,8 +158,9 @@ async function buildState(force: boolean) {
     if (d?.dps) bonus.unshift(`${d.dps.toFixed(1).replace(".", ",")} DPS`);
     const il = d?.ilvl ?? null;
     return { id, name: frname(id, nameEn), url: `${WH}item=${id}`, src, ilvl: il, bonus: bonus.join(", "), sta: d?.sta ?? 0,
-      worn: wornSet.has(id), gain: il ? il - (cur?.ilvl ?? 0) : null, icon: iconUrl(d?.icon, "medium") };
+      worn: wornSet.has(id), gain: il ? il - (cur?.ilvl ?? 0) : null, icon: iconUrl(d?.icon, "medium"), verified: !!game[id]?.name };
   };
+  const proposed = new Set<number>(); // objets affichés : envoyés à l'addon pour vérification en jeu
   type PalRow = { slot: string; grp: "dist" | "melee" | "armor"; pve: Cell | null; pvp: Cell | null; same: boolean };
   const paliers: { level: number; label: string; current: boolean; next: boolean; rows: PalRow[] }[] = [];
   for (const b of brackets) {
@@ -163,22 +173,24 @@ async function buildState(force: boolean) {
       const idx = seen[slot] ?? 0;
       seen[slot] = idx + 1;
       const pick = (k: "bm" | "mm" | "sv") => (ts[k][b] ?? []).filter((r) => r[0] === slot)[idx];
-      const main = WEAPON_MELEE.has(slot) ? pick("sv") : pick("bm");
+      // JcE : spécialisation préférée, sinon le choix d'une autre spécialisation si l'objet est introuvable en jeu
+      const prefs = WEAPON_MELEE.has(slot) ? (["sv", "bm", "mm"] as const) : (["bm", "mm", "sv"] as const);
+      const main = prefs.map(pick).find((r) => r?.[1] && !missing(r[1]));
       const pve = main?.[1] ? cell(main[1], slot, idx, main[3], main[2]) : null;
       const pool: [number, number, string, string | null][] = [];
       for (const k of ["bm", "mm", "sv"] as const) {
         const r = pick(k);
-        if (r?.[1]) pool.push([pvpScore(info[r[1]] ?? {}, slot), r[1], r[3], r[2]]);
+        if (r?.[1]) { proposed.add(r[1]); if (!missing(r[1])) pool.push([pvpScore(info[r[1]] ?? {}, slot), r[1], r[3], r[2]]); }
       }
       const lvlCap = b === 61 ? 60 : b;
       const ilCap = b === 61 ? 65 : b + 7;
       for (const c of fw[Math.min(b, 60)]?.[slot] ?? []) {
-        if (c.confirmed && c.lvl <= lvlCap && c.ilvl <= ilCap && !/^(Container|Random|Unknown|Opened)/.test(c.src) && !pool.some((p) => p[1] === c.id))
+        if (c.confirmed && c.lvl <= lvlCap && c.ilvl <= ilCap && !/^(Container|Random|Unknown|Opened)/.test(c.src) && !pool.some((p) => p[1] === c.id) && !missing(c.id))
           pool.push([pvpScore(c, slot), c.id, srcFr(c.src.replace(/ · /g, " — ")), c.name_en]);
       }
       const used = (usedPvp[slot] ??= new Set());
       const pv = pool.filter((p) => !used.has(p[1])).sort((x, y) => y[0] - x[0])[0];
-      if (pv) used.add(pv[1]);
+      if (pv) { used.add(pv[1]); proposed.add(pv[1]); }
       if (!pve && !pv) continue;
       const pvp = pv ? cell(pv[1], slot, idx, pv[2], pv[3]) : null;
       rows.push({ slot: (SLOT_TS[slot] ?? slot) + (slot === "Finger" || slot === "Trinket" ? ` ${idx + 1}` : ""),
@@ -187,8 +199,41 @@ async function buildState(force: boolean) {
     if (rows.length) paliers.push({ level: b, label: b === 61 ? "Pré-raid 60" : `Niveau ${b}`,
       current: b < 61 ? b <= lv0 && lv0 < b + 5 : lv0 >= 60, next: b < 61 ? b > lv0 && b - 5 <= lv0 : false, rows });
   }
+
+  // ---------- Paliers depuis MetaForge (objets WoW Forever, noms français, vraies sources) ----------
+  // Remplace Timesaver / foreverwow.gg dès que le catalogue est chargé (synchronisé en arrière-plan une fois par semaine)
+  const cls = classToken(ad?.class || ch?.className);
+  // Spécialisation d'après les talents (addon, sinon armurerie) : elle fixe les caractéristiques recherchées
+  const spec = specOf(cls, tabsFromTraits(cls, ad?.traits, ch?.talents) ?? ad?.talents, ch?.talents);
+  // Armes et armures maîtrisées (lues en jeu par l'addon 1.5.1+) : on ne propose que ce que le personnage sait porter
+  const wearProfs = ad?.proficiencies?.length ? new Set(ad.proficiencies) : null;
+  syncCatalog(cls);
+  const mf = catalog(cls);
+  let palierSource: "metaforge" | "timesaver" = "timesaver";
+  if (mf.complete && mf.items.length) {
+    const mfCell = (it: MFItem, eqKeys: string[], idx: number): Cell => {
+      const cur = eq[eqKeys[Math.min(idx, eqKeys.length - 1)]];
+      proposed.add(it.id);
+      return { id: it.id, name: game[it.id]?.name || it.name, url: `${WH}item=${it.id}`, src: sourceText(it), ilvl: it.il, bonus: bonusText(it),
+        sta: it.stats.sta ?? 0, worn: wornSet.has(it.id), gain: it.il - (cur?.ilvl ?? 0), icon: it.icon ? iconUrl(it.icon, "medium") : null,
+        verified: !!game[it.id]?.name, isNew: it.isNew };
+    };
+    paliers.length = 0;
+    // Niveau requis corrigé (manquant chez MetaForge pour ~18 % des objets) : données du client, sinon estimation
+    const mfItems = mf.items.map((it) => ({ ...it, req: effectiveReq(it, witem(it.id)?.rl) }));
+    for (const p of buildPaliers(mfItems, cls ?? "HUNTER", brackets, missing, spec, wearProfs, lv0)) {
+      const b = p.level;
+      paliers.push({ level: b, label: b === 61 ? "Pré-raid 60" : `Niveau ${b}`,
+        current: b < 61 ? b <= lv0 && lv0 < b + 5 : lv0 >= 60, next: b < 61 ? b > lv0 && b - 5 <= lv0 : false,
+        rows: p.rows.map((r) => {
+          const pve = r.pve ? mfCell(r.pve, r.slot.eq, r.idx) : null, pvp = r.pvp ? mfCell(r.pvp, r.slot.eq, r.idx) : null;
+          return { slot: r.slot.label + (r.slot.n ? ` ${r.idx + 1}` : ""), grp: r.slot.grp, pve, pvp, same: !!(pve && pvp && pve.id === pvp.id) };
+        }) });
+    }
+    palierSource = "metaforge";
+  }
   const lieu = (src: string) => {
-    const q = /^Quête : .*\(([^)]+)\)\s*$/.exec(src);
+    const q = /\(([^)]+)\)\s*$/.exec(src); // « Butin : boss (zone) » ou « Quête : … (zone) » : la zone
     if (q) return q[1];
     if (src.startsWith("Craft")) return src;
     const m = /^(?:Butin|Marchand) : (.+)/.exec(src);
@@ -263,6 +308,8 @@ async function buildState(force: boolean) {
       profs: craftList.map((p) => ({ name: p.name, rank: p.rank })),
       known: Object.fromEntries(craftList.map((p) => [p.name, ad?.recipes?.[p.name] ? new Set(ad.recipes[p.name].list.map((r) => r.id)) : null])),
       equipped: Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, { ilvl: v.ilvl, name: v.name }])),
+      game: { missing, name: (id) => game[id]?.name, checked: (id) => proposed.add(id) },
+      weights: spec.source !== "none" ? spec.w : undefined, wearProfs,
     });
   } catch (e) {
     console.error("[forever] crafts d'équipement :", e);
@@ -270,6 +317,16 @@ async function buildState(force: boolean) {
   // Vue à plat pour l'accueil et les actions : le meilleur par emplacement, tous métiers confondus
   const upgrades = gearGroups.flatMap((g) => g.items).sort((a, b) => Number(b.now) - Number(a.now) || b.gain - a.gain)
     .map((x) => ({ ...x, need: x.req }));
+
+  // ---------- Vérification en jeu des objets proposés ----------
+  // L'addon demande chaque objet au serveur au prochain /reload (liste écrite dans Items.lua) : nom exact ou introuvable
+  for (const x of G.ENDGAME_GEAR) proposed.add(x.id);
+  let checkPending = 0;
+  if (ad?.source === "addon" || addonRes.installed) {
+    try { checkPending = writeCheckList(cfg.wowDir, [...proposed], game); } catch (e) { console.error("[forever] liste à vérifier :", e); }
+  }
+  const verifiedCount = [...proposed].filter((id) => game[id]?.name).length;
+  const missingCount = [...proposed].filter((id) => game[id]?.missing).length;
 
   // ---------- Inventaire : valeur des sacs (marchand) et prix de l'HV Forever ----------
   const ahOf = (id: number) => prices.byId.get(id) ?? null;
@@ -357,7 +414,8 @@ async function buildState(force: boolean) {
   if (goldNow) actions.push({ quoi: `Or : ${goldNow.how}`, detail: `${goldNow.where} — ${goldNow.note}`, tag: "Or" });
 
   // ---------- Talents ----------
-  const talents = (ch?.talents ?? []).filter((t) => t.active).flatMap((t) => t.trees.map((x) => ({ tree: TREE_FR[x.name] ?? x.name, points: x.points })));
+  const talents = spec.source !== "none" ? spec.trees.map((t) => ({ tree: t.name, points: t.points }))
+    : (ch?.talents ?? []).filter((t) => t.active).flatMap((t) => t.trees.map((x) => ({ tree: TREE_FR[x.name] ?? x.name, points: x.points })));
 
   return {
     updated: Date.now(),
@@ -380,8 +438,12 @@ async function buildState(force: boolean) {
     leveling, here, gold, farm: G.FARM_SPOTS, skinZones: G.SKIN_ZONES,
     legacy, actions,
     news: nw.value ?? [], newsErr: nw.error, hunterPatch: G.HUNTER_PATCH,
-    stats: G.STATS, endgame: G.ENDGAME_GEAR.map((x) => ({ ...x, name: frname(x.id), url: `${WH}item=${x.id}`, icon: iconUrl(info[x.id]?.icon, "medium") })),
+    stats: G.STATS, endgame: G.ENDGAME_GEAR.map((x) => ({ ...x, name: frname(x.id), url: `${WH}item=${x.id}`, icon: iconUrl(info[x.id]?.icon, "medium"),
+      verified: !!game[x.id]?.name, missing: missing(x.id) })),
     guides: G.GUIDES,
+    itemCheck: { proposed: proposed.size, verified: verifiedCount, missing: missingCount, pending: checkPending, addon: ad?.source === "addon" },
+    spec: { source: spec.source, label: spec.label, main: spec.main, trees: spec.trees, addonAt: ad?.talents ? ad.updated * 1000 : null, wear: wearProfs ? [...wearProfs] : null },
+    paliersSource: { kind: palierSource, url: METAFORGE_URL, pages: mf.pages, have: mf.have, syncing: mf.syncing, error: mf.error, items: mf.items.length },
     game: { build: w?.build ?? null, date: w?.date ?? null, builds: (await wagoBuilds()).value ?? [], items: w ? Object.keys(w.items).length : 0, recipes: w?.recipes.length ?? 0 },
     errors: { ts: [tsBm, tsMm, tsSv].map((r) => r.error).filter(Boolean), fw: fwRes.map((r) => r.error).filter(Boolean) },
   };

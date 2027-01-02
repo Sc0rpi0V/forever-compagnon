@@ -5,6 +5,8 @@ import { list, parseSavedVariables, type LuaTable, type LuaValue } from "./lua";
 // Données exportées par l'addon ForeverCompagnon (écrites par WoW à la déconnexion ou après /reload)
 export type AddonProf = { name: string; rank: number; max: number; bonus?: number; line?: number };
 export type AddonRecipe = { id: number; name: string; diff: number; n: number; item?: number; qty?: number; mats?: { id: number; n: number }[] };
+export type AddonTrait = { spell: number; name: string; rank: number; x: number; y: number; tree: number; ti: number; sub: number };
+export type AddonTalentTab ={ name: string; points: number; list: { n: string; r: number }[] };
 export type AddonChar = {
   key: string; name: string; realm: string; faction?: string; class?: string; race?: string;
   level: number; xp?: number; xpMax?: number; rested?: number; money?: number;
@@ -20,6 +22,10 @@ export type AddonChar = {
   played?: number; playedAt?: number;
   xpByLevel: Record<number, number>;      // XP nécessaire par niveau, vue en jeu
   strings: Record<string, string>;        // textes localisés du jeu (pour lire WoWChatLog.txt)
+  gameItems: Record<number, GameItem>;    // objets vérifiés en jeu par l'addon (nom français exact ou introuvable)
+  talents?: AddonTalentTab[];             // arbres de talents dans l'ordre du jeu (points et talents pris)
+  proficiencies?: string[];               // armes et armures maîtrisées (bow, gun, mail, staff…), lues en jeu
+  traits?: { trees: number; total: number; list: AddonTrait[] };   // talents du système moderne (client Forever)
   updated: number;     // secondes (horloge du jeu)
   fileMtime: number;   // ms : date d'écriture du fichier par WoW
   source: "addon" | "naowh";
@@ -113,6 +119,14 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
           played: n(c.played) || undefined, playedAt: n(c.playedAt) || undefined,
           xpByLevel: counts(c.xpByLevel),
           strings: Object.fromEntries(Object.entries((db?.strings as LuaTable) || {}).filter(([, v]) => typeof v === "string")) as Record<string, string>,
+          gameItems: gameItemsOf(db?.items),
+          proficiencies: c.proficiencies && typeof c.proficiencies === "object"
+            ? Object.entries(c.proficiencies as LuaTable).filter(([, v]) => v === true).map(([k]) => k) : undefined,
+          traits: c.traits && typeof c.traits === "object" ? { trees: n((c.traits as LuaTable).trees), total: n((c.traits as LuaTable).total),
+            list: list<LuaTable>((c.traits as LuaTable).list).filter(Boolean).map((x) => ({ spell: n(x.s), name: s(x.n), rank: n(x.r), x: n(x.x), y: n(x.y),
+              tree: n(x.tree), ti: n(x.ti), sub: n(x.sub) })) } : undefined,
+          talents: c.talents ? list<LuaTable>(c.talents).map((t) => ({ name: s(t?.name), points: n(t?.points),
+            list: list<LuaTable>(t?.list).map((x) => ({ n: s(x?.n), r: n(x?.r) })) })) : undefined,
           updated: n(c.updated), fileMtime: mtime, source: "addon",
         };
         repairWiped(ch);
@@ -138,7 +152,7 @@ export function readAddonChar(wowDir: string, name: string): { char: AddonChar |
           const ch: AddonChar = {
             key: `${realm}|${cname}`, name: cname, realm: realm.replace(/-(Alliance|Horde)$/, ""), class: s(c.class),
             level: n(c.level), money: n(c.money), professions: [], skills: [], gear: {}, bags: {}, bank: {}, quests: [], reps: [],
-            recipes: {}, history: [], xpByLevel: {}, strings: {}, updated: Math.floor(mtime / 1000), fileMtime: mtime, source: "naowh",
+            recipes: {}, history: [], xpByLevel: {}, strings: {}, gameItems: {}, updated: Math.floor(mtime / 1000), fileMtime: mtime, source: "naowh",
           };
           if (!best || ch.level > best.level) best = ch;
         }
@@ -160,12 +174,44 @@ function findKey(v: LuaValue | Record<string, LuaValue>, key: string, depth = 0)
   return undefined;
 }
 
+// ---------- Objets vérifiés en jeu ----------
+// n = nom français donné par le serveur ; x = introuvable (le serveur ne connaît pas l'objet) ; t = date de la vérification (s)
+export type GameItem = { name?: string; quality?: number; ilvl?: number; req?: number; missing: boolean; t: number };
+function gameItemsOf(v: LuaValue | undefined): Record<number, GameItem> {
+  const out: Record<number, GameItem> = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [id, raw] of Object.entries(v)) {
+    if (!raw || typeof raw !== "object") continue;
+    const e = raw as LuaTable;
+    out[+id] = { name: s(e.n) || undefined, quality: typeof e.q === "number" ? e.q : undefined, ilvl: n(e.il) || undefined, req: n(e.rl) || undefined,
+      missing: e.x === 1 || e.x === true, t: n(e.t) };
+  }
+  return out;
+}
+
+// Écrit dans l'addon installé la liste des objets à faire vérifier par le serveur au prochain /reload :
+// ceux jamais vérifiés, et ceux notés introuvables il y a plus de 7 jours (un serveur lent peut se tromper).
+export function writeCheckList(wowDir: string, ids: number[], known: Record<number, GameItem>) {
+  const dir = path.join(wowDir, "Interface", "AddOns", "ForeverCompagnon");
+  if (!fs.existsSync(path.join(dir, "ForeverCompagnon.toc"))) return 0;
+  const weekAgo = Date.now() / 1000 - 7 * 86400;
+  const todo = [...new Set(ids.filter((id) => id > 0))].filter((id) => !known[id] || (known[id].missing && known[id].t < weekAgo)).sort((a, b) => a - b).slice(0, 800);
+  const body = "-- Liste des objets à vérifier en jeu, réécrite par l'app Forever Compagnon (ne pas modifier à la main).\n"
+    + "-- L'addon demande chaque objet au serveur et note son vrai nom français, ou qu'il est introuvable.\n"
+    + `ForeverCompagnonCheck = { ${todo.join(", ")} }\n`;
+  const file = path.join(dir, "Items.lua");
+  try { if (fs.readFileSync(file, "utf8") === body) return todo.length; } catch { /* absent */ }
+  fs.writeFileSync(file, body);
+  return todo.length;
+}
+
 // Copie l'addon fourni avec l'app dans Interface/AddOns (si la version diffère)
 export function installAddon(srcDir: string, wowDir: string): { ok: boolean; message: string } {
   const target = path.join(wowDir, "Interface", "AddOns", "ForeverCompagnon");
   if (!fs.existsSync(path.join(wowDir, "Interface", "AddOns"))) return { ok: false, message: `Dossier AddOns introuvable dans ${wowDir}` };
   const src = path.join(srcDir, "ForeverCompagnon");
   if (!fs.existsSync(src)) return { ok: false, message: "Addon absent de l'app" };
+  // Items.lua n'est pas comparé : l'app le réécrit avec la liste des objets à vérifier
   const same = ["ForeverCompagnon.toc", "ForeverCompagnon.lua", "Craft.lua"].every((f) => {
     try { return fs.readFileSync(path.join(src, f), "utf8") === fs.readFileSync(path.join(target, f), "utf8"); } catch { return false; }
   });

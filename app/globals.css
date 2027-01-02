@@ -171,6 +171,8 @@ label.f { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; co
 .session-state { display: flex; align-items: center; gap: 12px; }
 .session-state .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); flex: none; }
 .session-state .dot.on { background: var(--good); animation: pulse 2s infinite; }
+.verif { font-size: 10.5px; color: var(--faint); margin-left: 4px; white-space: nowrap; }
+.verif.ok { color: var(--good); }
 .live-tag { margin-left: 6px; color: var(--good); font-size: 10px; letter-spacing: 0.04em; text-transform: none; }
 
 /* ---------- Calculateur ---------- */

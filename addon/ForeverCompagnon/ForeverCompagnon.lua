@@ -294,6 +294,44 @@ local function rememberXp(c)
   if c.level and c.xpMax and c.xpMax > 0 then c.xpByLevel[c.level] = c.xpMax end
 end
 
+-- ---------- Vérification des objets proposés par l'app (liste dans Items.lua) ----------
+-- Chaque objet est demandé au serveur : son vrai nom français est noté, ou « introuvable » s'il n'existe pas dans le jeu.
+-- 10 objets toutes les 0,2 s pour ne pas charger le jeu ; les résultats sont sauvegardés au prochain /reload ou à la déconnexion.
+local CHECK_BATCH, CHECK_TICK, CHECK_WAIT = 10, 0.2, 30
+local function checkItems()
+  local list = ForeverCompagnonCheck
+  if type(list) ~= "table" or #list == 0 or not C_Item then return end
+  ForeverCompagnonDB.items = ForeverCompagnonDB.items or {}
+  local db = ForeverCompagnonDB.items
+  local getInfo = C_Item.GetItemInfo or GetItemInfo
+  local exists = C_Item.DoesItemExistByID
+  local asked, i = {}, 0
+  local ticker
+  ticker = C_Timer.NewTicker(CHECK_TICK, function()
+    for _ = 1, CHECK_BATCH do
+      i = i + 1
+      local id = list[i]
+      if not id then
+        ticker:Cancel()
+        -- Sans réponse du serveur après 30 s : l'objet n'existe pas dans le jeu (ou plus)
+        C_Timer.After(CHECK_WAIT, function()
+          for _, pid in ipairs(asked) do if not db[pid] then db[pid] = { x = 1, t = time() } end end
+        end)
+        return
+      end
+      if exists and not exists(id) then
+        db[id] = { x = 1, t = time() }
+      elseif Item and Item.CreateFromItemID then
+        asked[#asked + 1] = id
+        Item:CreateFromItemID(id):ContinueOnItemLoad(function()
+          local name, _, quality, ilvl, reqLevel = getInfo(id)
+          if name then db[id] = { n = name, q = quality, il = ilvl, rl = reqLevel, t = time() } end
+        end)
+      end
+    end
+  end)
+end
+
 -- ---------- Événements ----------
 local f = CreateFrame("Frame")
 local pending = {}
@@ -303,9 +341,122 @@ local function later(key, delay, fn)
   C_Timer.After(delay, function() pending[key] = nil; fn() end)
 end
 
+-- ---------- Talents ----------
+-- Points par arbre (dans l'ordre du jeu : 1er, 2e, 3e arbre de la classe) et talents pris, pour adapter l'équipement proposé.
+-- Les retours de GetTalentTabInfo / GetTalentInfo diffèrent selon les versions du client : on prend la 1re chaîne pour le nom.
+local function firstString(...)
+  for i = 1, select("#", ...) do local v = select(i, ...); if type(v) == "string" and v ~= "" then return v end end
+end
+-- Client Forever : talents du système moderne (C_ClassTalents / C_Traits, vérifié par le diagnostic du 02/01).
+-- On note chaque talent pris (sort, rang, position dans l'arbre, arbre) : l'app regroupe ensuite par arbre
+-- (un arbre par onglet, ou colonnes de la grille si tout est dans un seul arbre).
+local function spellName(id)
+  if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
+  if GetSpellInfo then return (GetSpellInfo(id)) end
+end
+local function readTraits(c)
+  if not (C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetConfigInfo) then return false end
+  local configID = C_ClassTalents.GetActiveConfigID()
+  local info = configID and C_Traits.GetConfigInfo(configID)
+  if not info or not info.treeIDs then return false end
+  local list, total = {}, 0
+  for ti, treeID in ipairs(info.treeIDs) do
+    for _, nodeID in ipairs(C_Traits.GetTreeNodes(treeID) or {}) do
+      local ni = C_Traits.GetNodeInfo(configID, nodeID)
+      local rank = ni and (ni.ranksPurchased or ni.currentRank) or 0
+      if ni and rank > 0 then
+        local entryID = (ni.activeEntry and ni.activeEntry.entryID) or (ni.entryIDs and ni.entryIDs[1])
+        local ei = entryID and C_Traits.GetEntryInfo(configID, entryID)
+        local di = ei and ei.definitionID and C_Traits.GetDefinitionInfo(ei.definitionID)
+        local spell = di and (di.spellID or di.overriddenSpellID)
+        list[#list + 1] = { s = spell, n = spell and spellName(spell) or nil, r = rank, x = ni.posX, y = ni.posY,
+          tree = treeID, ti = ti, sub = ni.subTreeID }
+        total = total + rank
+      end
+    end
+  end
+  if total == 0 and c.traits then return true end
+  c.traits = { config = configID, trees = #info.treeIDs, total = total, list = list, t = time() }
+  return true
+end
+
+local function readTalents(c)
+  if readTraits(c) then return end
+  if not GetNumTalentTabs or not GetNumTalents or not GetTalentInfo then return end
+  local tabs, total = {}, 0
+  for tab = 1, GetNumTalentTabs() do
+    local t = { name = GetTalentTabInfo and firstString(GetTalentTabInfo(tab)) or ("Arbre " .. tab), points = 0, list = {} }
+    for i = 1, GetNumTalents(tab) do
+      local name, _, _, _, rank = GetTalentInfo(tab, i)
+      if type(name) == "string" and type(rank) == "number" and rank > 0 then
+        t.points = t.points + rank
+        t.list[#t.list + 1] = { n = name, r = rank }
+      end
+    end
+    total = total + t.points
+    tabs[tab] = t
+  end
+  -- Lecture vide (déconnexion, personnage sans points) : on garde la précédente si elle existait
+  if total == 0 and c.talents then return end
+  c.talents = tabs
+end
+
+-- ---------- Diagnostic des fonctions de talents ----------
+-- Le client Forever mélange fonctions Classic et modernes : on note ce qui existe et ce que le jeu répond,
+-- pour que l'app sache lire les talents (ForeverCompagnonDB.probe, lu par l'app après /reload).
+local function dump(...)
+  local out = {}
+  for i = 1, math.min(select("#", ...), 12) do local v = select(i, ...); out[i] = tostring(v) end
+  return table.concat(out, " | ")
+end
+local function probe()
+  local p = { t = time() }
+  for _, fn in ipairs({ "GetNumTalentTabs", "GetTalentTabInfo", "GetNumTalents", "GetTalentInfo", "GetActiveTalentGroup",
+    "GetSpecialization", "GetSpecializationInfo", "UnitCharacterPoints", "GetUnspentTalentPoints", "IsPlayerSpell", "IsSpellKnown" }) do
+    p[fn] = _G[fn] ~= nil
+  end
+  for _, ns in ipairs({ "C_ClassTalents", "C_Traits", "C_SpecializationInfo", "C_Talent", "C_TalentTree" }) do
+    if type(_G[ns]) == "table" then
+      local names = {}
+      for k in pairs(_G[ns]) do names[#names + 1] = k end
+      table.sort(names)
+      p[ns] = table.concat(names, ",")
+    end
+  end
+  local function try(key, f, ...) local r = { pcall(f, ...) }; p[key] = (r[1] and "ok: " or "err: ") .. dump(select(2, unpack(r))) end
+  if GetNumTalentTabs then try("tabs", GetNumTalentTabs) end
+  if GetTalentTabInfo then try("tab1", GetTalentTabInfo, 1); try("tab1b", GetTalentTabInfo, 1, false, false, 1) end
+  if GetNumTalents then try("n1", GetNumTalents, 1) end
+  if GetTalentInfo then try("t11", GetTalentInfo, 1, 1); try("t11b", GetTalentInfo, 1, 1, false, false, 1) end
+  if UnitCharacterPoints then try("cp", UnitCharacterPoints, "player") end
+  if GetSpecialization then try("spec", GetSpecialization) end
+  if C_SpecializationInfo and C_SpecializationInfo.GetSpecialization then try("spec2", C_SpecializationInfo.GetSpecialization) end
+  ForeverCompagnonDB.probe = p
+end
+
+-- ---------- Armes et armures maîtrisées ----------
+-- Sorts de maîtrise (identiques sur tous les clients) : l'app ne propose que ce que le personnage sait porter.
+local PROFICIENCY = {
+  bow = 264, gun = 266, crossbow = 5011, thrown = 2567, wand = 5009,
+  axe1 = 196, axe2 = 197, mace1 = 198, mace2 = 199, polearm = 200, sword1 = 201, sword2 = 202,
+  staff = 227, dagger = 1180, fist = 15590,
+  cloth = 9078, leather = 9077, mail = 8737, plate = 750, shield = 9116,
+}
+local function readProficiencies(c)
+  local known = IsPlayerSpell or IsSpellKnown
+  if not known then return end
+  local out, n = {}, 0
+  for k, id in pairs(PROFICIENCY) do
+    local ok, v = pcall(known, id)
+    if ok and v then out[k] = true; n = n + 1 end
+  end
+  if n > 0 then c.proficiencies = out end -- lecture vide (chargement) : on garde la précédente
+end
+
 local function full(reason)
   local c = char()
   readCore(c); readSkills(c); readGear(c); readInventory(c); readQuests(c); readReps(c)
+  pcall(readTalents, c); pcall(readProficiencies, c); pcall(probe)
   rememberXp(c)
   pushHistory(c, reason)
 end
@@ -315,6 +466,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     -- Journal rallumé tout de suite et indépendamment du reste : une erreur ailleurs ne doit pas couper le direct
     pcall(liveLogging)
     later("full", 3, function() pcall(liveLogging); saveStrings(); full("login") end)
+    later("items", 8, function() pcall(checkItems) end)
   elseif event == "PLAYER_LOGOUT" then
     -- Rien à relire : à la déconnexion le jeu renvoie or, XP, métiers et sacs vides.
     -- Les événements de la session ont déjà tenu les données à jour.
@@ -336,6 +488,8 @@ f:SetScript("OnEvent", function(_, event, ...)
     later("bank", 1, function() readBank(char()) end)
   elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" then
     later("recipes", 1, function() readRecipes(char()) end)
+  elseif event == "CHARACTER_POINTS_CHANGED" or event == "PLAYER_TALENT_UPDATE" or event == "TRAIT_CONFIG_UPDATED" then
+    later("talents", 1, function() pcall(readTalents, char()) end)
   elseif event == "TIME_PLAYED_MSG" then
     onPlayed(char(), ...)
   end
@@ -344,7 +498,7 @@ end)
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "CHAT_MSG_SKILL",
   "PLAYER_MONEY", "PLAYER_XP_UPDATE", "ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED",
   "QUEST_LOG_UPDATE", "UPDATE_FACTION", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "TRADE_SKILL_SHOW",
-  "TRADE_SKILL_LIST_UPDATE", "TIME_PLAYED_MSG" }) do
+  "TRADE_SKILL_LIST_UPDATE", "TIME_PLAYED_MSG", "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED" }) do
   pcall(f.RegisterEvent, f, e)
 end
 

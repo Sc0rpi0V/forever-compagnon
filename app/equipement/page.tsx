@@ -7,9 +7,55 @@ const TABS = [["porte", "Équipement porté"], ["crafts", "Crafts de tes métier
 type Tab = (typeof TABS)[number][0];
 const WH = "https://www.wowhead.com/forever/fr/";
 
+// Repère de vérification en jeu : ✓ = l'addon a obtenu l'objet du serveur (nom exact)
+const Verified = ({ ok }: { ok: boolean }) => ok ? <span className="verif ok" title="Objet confirmé en jeu par l'addon (nom exact donné par le serveur)">✓ en jeu</span>
+  : <span className="verif" title="Pas encore vérifié en jeu : /reload en jeu pour lancer la vérification">à vérifier</span>;
+
 function C({ c }: { c: Cell | null }) {
   if (!c) return <span className="faint">pas de meilleur choix</span>;
-  return <><Item name={c.name} url={c.url} icon={c.icon} /> {c.worn && <Badge tone="ok">porté</Badge>}<div className="faint">{[c.bonus, c.src].filter(Boolean).join(" · ")}</div></>;
+  return <><Item name={c.name} url={c.url} icon={c.icon} /> {c.worn && <Badge tone="ok">porté</Badge>} {c.isNew && <span className="verif" title="Objet ajouté par WoW Forever (absent de Classic) : souvent sans nom français">nouveau dans Forever</span>} <Verified ok={c.verified} /><div className="faint">{[c.bonus, c.src].filter(Boolean).join(" · ")}</div></>;
+}
+
+// Où en est la vérification en jeu des objets proposés
+// Spécialisation utilisée pour choisir l'équipement (talents lus par l'addon, sinon par l'armurerie)
+type SpecInfo = { source: "addon" | "armory" | "none"; label: string; main: string | null; trees: { name: string; points: number }[]; addonAt: number | null; wear: string[] | null };
+const WEAR_FR: Record<string, string> = { bow: "arcs", gun: "fusils", crossbow: "arbalètes", thrown: "armes de jet", wand: "baguettes", axe1: "haches",
+  axe2: "haches à deux mains", mace1: "masses", mace2: "masses à deux mains", polearm: "armes d'hast", sword1: "épées", sword2: "épées à deux mains",
+  staff: "bâtons", dagger: "dagues", fist: "armes de pugilat", cloth: "tissu", leather: "cuir", mail: "mailles", plate: "plaques", shield: "boucliers" };
+const WEAR_ORDER = Object.keys(WEAR_FR);
+function WearNote({ wear }: { wear: string[] | null }) {
+  if (!wear) return <p className="note">Armes et armures : règles générales de ta classe. Fais <code>/reload</code> en jeu pour que l&apos;addon lise celles que ton personnage sait vraiment porter.</p>;
+  return <p className="note"><b>Seulement ce que tu sais porter</b> : {[...wear].sort((a, b) => WEAR_ORDER.indexOf(a) - WEAR_ORDER.indexOf(b)).map((k) => WEAR_FR[k] ?? k).join(", ")}.
+    Une arme apprise chez un maître d&apos;armes apparaîtra après un <code>/reload</code>.</p>;
+}
+function SpecNote({ spec }: { spec: SpecInfo }) {
+  if (spec.source === "none") return (
+    <div className="banner info"><div>
+      <b>Talents inconnus : propositions faites pour un profil standard de ta classe</b>
+      En jeu, fais <code>/reload</code> : l&apos;addon lit tes talents et les propositions s&apos;adaptent à ta spécialisation.
+    </div></div>
+  );
+  return (
+    <p className="note">
+      <b>Adapté à tes talents : {spec.label}</b> ({spec.trees.map((t) => `${t.name} ${t.points}`).join(" · ")}).
+      Les caractéristiques recherchées et l&apos;importance des armes suivent la répartition de tes points
+      {spec.source === "addon" ? " — talents lus en jeu par l'addon (mis à jour au /reload)." : " — talents de l'armurerie, parfois en retard : fais /reload en jeu pour utiliser ceux de l'addon."}
+    </p>
+  );
+}
+
+function CheckNote({ k }: { k: { proposed: number; verified: number; missing: number; pending: number; addon: boolean } }) {
+  if (!k.addon) return <div className="banner info"><div><b>Objets pas encore vérifiés en jeu</b>Les listes viennent de Timesaver et foreverwow.gg. Installe l&apos;addon (Réglages) pour que le jeu confirme chaque objet et donne son vrai nom français.</div></div>;
+  return (
+    <div className={`banner ${k.pending ? "" : "info"}`}>
+      <div>
+        <b>{k.verified} objet(s) sur {k.proposed} confirmés en jeu{k.missing ? `, ${k.missing} introuvable(s) écarté(s)` : ""}</b>
+        {k.pending
+          ? <>{k.pending} objet(s) restent à vérifier. En jeu : <code>/reload</code>, attends une minute (l&apos;addon interroge le serveur), puis <code>/reload</code> à nouveau pour enregistrer les résultats.</>
+          : <>Chaque objet affiché a été demandé au serveur par l&apos;addon : les noms sont ceux du jeu, et les objets que le serveur ne connaît pas ne sont plus proposés.</>}
+      </div>
+    </div>
+  );
 }
 function Gain({ c }: { c: Cell | null }) {
   if (!c || c.worn || c.gain == null) return null;
@@ -70,6 +116,8 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
 
       {tab === "crafts" && (
         <div className="stack">
+          <SpecNote spec={s.spec} />
+          <WearNote wear={s.spec.wear} />
           <p className="note">
             Pour chacun de tes métiers de fabrication, les objets que tu peux crafter et qui améliorent un emplacement : portables par ta classe, à ton niveau
             (ou dans les 5 prochains), comparés à ce que tu portes. Chaque objet est vérifié dans les données du client WoW Forever (wago.tools) <b>et</b> sur Wowhead Forever :
@@ -84,7 +132,7 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
                   <tbody>{g.items.map((u) => (
                     <tr key={u.item + String(u.now)}>
                       <td>{u.now ? <Badge tone="ok">maintenant</Badge> : <Badge tone="info">{u.req > s.perso.level ? `niv. ${u.req}` : `rang ${u.skillNeeded}`}</Badge>}</td>
-                      <td><Item name={u.name} url={u.url} icon={u.icon} quality={u.quality} /><div className="faint">{u.slot} · niv. d&apos;objet {u.ilvl}{u.bonus ? ` · ${u.bonus}` : ""}</div></td>
+                      <td><Item name={u.name} url={u.url} icon={u.icon} quality={u.quality} /> <Verified ok={u.verified} /><div className="faint">{u.slot} · niv. d&apos;objet {u.ilvl}{u.bonus ? ` · ${u.bonus}` : ""}</div></td>
                       <td className="num good">+{u.gain}</td>
                       <td>
                         <a className="link" href={`${WH}spell=${u.spell}`} target="_blank" rel="noopener">{u.recipe}</a>
@@ -108,7 +156,23 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
 
       {tab === "paliers" && (
         <>
-          <p className="note"><b>JcE</b> : choix Timesaver (distance et armure = Maîtrise des bêtes, mêlée = Survie). <b>JcJ</b> : même palier en privilégiant l&apos;Endurance, objets confirmés dans Forever (foreverwow.gg). <b>Gain</b> : niveaux d&apos;objet en plus par rapport à ce que tu portes.</p>
+          <CheckNote k={s.itemCheck} />
+          <SpecNote spec={s.spec} />
+          <WearNote wear={s.spec.wear} />
+          {s.paliersSource.kind === "metaforge" ? (
+            <p className="note">
+              Objets de WoW Forever issus de la base <a className="link" href={s.paliersSource.url} target="_blank" rel="noopener">MetaForge</a> ({s.paliersSource.items.toLocaleString("fr-FR")} objets
+              portables par ta classe, sources de butin réelles). <b>JcE</b> : meilleur objet pour les caractéristiques utiles à ta spécialisation{s.spec.main ? ` (${s.spec.main})` : ""} ;
+              <b> JcJ</b> : même calcul en privilégiant l&apos;Endurance. Armure portable à ton niveau (mailles au 40), objets de raid exclus du pré-raid.
+              <b> Gain</b> : niveaux d&apos;objet en plus par rapport à ce que tu portes.
+            </p>
+          ) : (
+            <div className="banner info"><div>
+              <b>Chargement du catalogue MetaForge : {s.paliersSource.have}/{s.paliersSource.pages || "?"} pages</b>
+              {s.paliersSource.error ? `Erreur : ${s.paliersSource.error}. ` : "Environ 5 minutes la première fois (MetaForge limite à 20 requêtes par minute), puis renouvelé une fois par semaine. "}
+              En attendant, anciens choix Timesaver et foreverwow.gg : noms et sources parfois faux.
+            </div></div>
+          )}
           {s.farmPalier.length > 0 && (
             <div className="card" style={{ marginBottom: 14 }}>
               <h3>Où aller pour ton palier et le suivant</h3>
@@ -146,7 +210,9 @@ export default async function Equipement({ searchParams }: { searchParams: Promi
       {tab === "fin" && (
         <div className="card">
           <h3>Fin de jeu</h3>
-          <table className="t"><tbody>{s.endgame.map((x) => <tr key={x.id}><td className="muted">{x.slot}</td><td><Item name={x.name || String(x.id)} url={x.url} icon={x.icon} /><div className="faint">{x.source}</div></td><td className="muted">{x.note}</td></tr>)}</tbody></table>
+          <table className="t"><tbody>{s.endgame.map((x) => <tr key={x.id} className={x.missing ? "dim" : ""}><td className="muted">{x.slot}</td>
+            <td><Item name={x.name || String(x.id)} url={x.url} icon={x.icon} /> {x.missing ? <Badge tone="warn">introuvable en jeu</Badge> : <Verified ok={x.verified} />}<div className="faint">{x.source}</div></td>
+            <td className="muted">{x.note}</td></tr>)}</tbody></table>
         </div>
       )}
     </>
