@@ -18,8 +18,15 @@ app.setAboutPanelOptions({
 });
 if (IS_WIN) app.setAppUserModelId("fr.elsker.forever-compagnon");
 
-// Une seule instance : relancer l'app (raccourci, /fc app…) réaffiche la fenêtre existante
-if (!app.requestSingleInstanceLock()) app.exit(0);
+// Une seule instance : relancer l'app (raccourci, /fc app…) réaffiche la fenêtre existante.
+// Si une ancienne instance est en train de se fermer (mise à jour), on réessaie quelques secondes avant d'abandonner.
+async function singleInstance() {
+  for (let i = 0; i < 10; i++) {
+    if (app.requestSingleInstanceLock()) return true;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+}
 
 const ROOT = app.isPackaged ? process.resourcesPath : path.join(__dirname, "..");
 const SERVER_DIR = app.isPackaged ? path.join(ROOT, "server") : path.join(ROOT, ".next", "standalone");
@@ -214,6 +221,7 @@ app.on("before-quit", () => { quitting = true; });
 app.on("window-all-closed", () => { if (prefs().background === false) quit(); });
 
 app.whenReady().then(async () => {
+  if (!(await singleInstance())) { app.exit(0); return; }
   dataDir = app.getPath("userData");
   fs.mkdirSync(dataDir, { recursive: true });
   buildMenu();
