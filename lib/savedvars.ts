@@ -216,6 +216,11 @@ export function installAddon(srcDir: string, wowDir: string): { ok: boolean; mes
     try { return fs.readFileSync(path.join(src, f), "utf8") === fs.readFileSync(path.join(target, f), "utf8"); } catch { return false; }
   });
   if (same) return { ok: true, message: "Addon déjà à jour" };
+  // App.lua installé par l'app (elle signale sa présence à l'addon) : on ne le remplace pas par le modèle vide
+  const appLua = path.join(target, "App.lua");
+  const keep = fs.existsSync(appLua) ? fs.readFileSync(appLua, "utf8") : null;
   fs.cpSync(src, target, { recursive: true });
+  if (keep) fs.writeFileSync(appLua, keep);
+  else if (process.env.ADDON_DIR) fs.writeFileSync(appLua, `ForeverCompagnonApp = { installed = true, seen = ${Math.floor(Date.now() / 1000)} }\n`);
   return { ok: true, message: "Addon installé : /reload en jeu pour l'activer" };
 }

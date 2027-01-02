@@ -77,6 +77,14 @@
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "Forever Compagnon",
       "createDesktopShortcut": true
-    }
+    },
+    "protocols": [
+      {
+        "name": "Forever Compagnon",
+        "schemes": [
+          "forevercompagnon"
+        ]
+      }
+    ]
   }
 }

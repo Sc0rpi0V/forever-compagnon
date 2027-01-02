@@ -48,8 +48,27 @@ const savePrefs = (p) => fs.writeFileSync(prefsFile(), JSON.stringify({ ...prefs
 
 function updateInstalledAddon() {
   const target = path.join(wowDir(), "Interface", "AddOns", "ForeverCompagnon");
-  if (fs.existsSync(target)) fs.cpSync(path.join(ADDON_DIR, "ForeverCompagnon"), target, { recursive: true });
+  if (!fs.existsSync(target)) return;
+  fs.cpSync(path.join(ADDON_DIR, "ForeverCompagnon"), target, { recursive: true });
+  // Signale à l'addon que l'app est installée sur cet ordinateur (lu par WoW au chargement de l'interface) :
+  // /fc app propose alors le lien forevercompagnon:// au lieu du lien de téléchargement
+  fs.writeFileSync(path.join(target, "App.lua"),
+    "-- Réécrit par l'app Forever Compagnon à chaque démarrage (ne pas modifier à la main).\n"
+    + `ForeverCompagnonApp = { installed = true, version = "${app.getVersion()}", os = "${process.platform}", seen = ${Math.floor(Date.now() / 1000)} }\n`);
 }
+
+// ---------- Liens forevercompagnon://open/<page> (copiés depuis le jeu, lancent l'app même fermée) ----------
+const PROTOCOL = "forevercompagnon";
+function pageFromUrl(url) {
+  const m = /^forevercompagnon:\/\/open\/?([a-z]*)/i.exec(url || "");
+  return m ? m[1].toLowerCase() : null;
+}
+const urlInArgs = (argv) => argv.find((a) => a.startsWith(`${PROTOCOL}://`));
+let pendingUrl = urlInArgs(process.argv) || null;
+if (app.isPackaged) app.setAsDefaultProtocolClient(PROTOCOL);
+else app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1] || ".")]);
+// Mac : le lien arrive par cet événement (avant ou après le démarrage)
+app.on("open-url", (e, url) => { e.preventDefault(); if (serverUrl) show(pageFromUrl(url) || undefined); else pendingUrl = url; });
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -139,8 +158,12 @@ function show(page) {
   if (!win) createWindow();
   if (IS_MAC) app.dock?.show();
   if (page && PAGES.includes(page)) win.loadURL(`${serverUrl}/${page}`);
-  const reveal = () => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (IS_MAC) app.focus({ steal: true }); };
-  if (win.webContents.isLoading()) win.once("ready-to-show", reveal); else reveal();
+  // Affichage immédiat (fond sombre pendant le chargement) : « ready-to-show » ne se déclenche qu'une fois par fenêtre,
+  // l'attendre après un changement de page laissait la fenêtre cachée pour toujours
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (IS_MAC) app.focus({ steal: true });
 }
 
 function quit() { quitting = true; app.quit(); }
@@ -214,7 +237,12 @@ function checkOpenRequest() {
   }
 }
 
-app.on("second-instance", (_e, argv) => { if (!argv.includes("--hidden")) show(); });
+// Windows : un lien forevercompagnon:// relance l'exécutable avec le lien en argument -> il arrive ici
+app.on("second-instance", (_e, argv) => {
+  const url = urlInArgs(argv);
+  if (url) show(pageFromUrl(url) || undefined);
+  else if (!argv.includes("--hidden")) show();
+});
 app.on("activate", () => show()); // Mac : clic sur l'icône du Dock
 app.on("before-quit", () => { quitting = true; });
 // L'app reste active en arrière-plan : on ne quitte pas quand la fenêtre est cachée
@@ -230,7 +258,8 @@ app.whenReady().then(async () => {
   // Première fois : on propose le lancement avec la session (indispensable pour que /fc app fonctionne), décochable dans le menu
   if (prefs().loginItem === undefined) setLoginItem(true);
   createWindow();
-  if (startedHidden()) { if (IS_MAC) app.dock?.hide(); }
+  if (pendingUrl) show(pageFromUrl(pendingUrl) || undefined); // lancée par un lien copié depuis le jeu
+  else if (startedHidden()) { if (IS_MAC) app.dock?.hide(); }
   else win.once("ready-to-show", () => win.show());
   setInterval(checkOpenRequest, 2000);
   checkOpenRequest();

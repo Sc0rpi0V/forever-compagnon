@@ -502,6 +502,50 @@ for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_LEVEL_UP"
   pcall(f.RegisterEvent, f, e)
 end
 
+-- ---------- Ouvrir l'app sur l'ordinateur (/fc app) ----------
+-- Un addon ne peut lancer aucun programme ni ouvrir de lien. Trois cas :
+--  * app jamais lancée sur cet ordinateur (App.lua vide) : lien de téléchargement à copier ;
+--  * app installée : lien forevercompagnon://open/<page> à copier dans le navigateur (lance l'app même fermée),
+--    et bouton « Ouvrir l'app » si elle tourne déjà en arrière-plan : la demande est notée puis l'interface rechargée,
+--    WoW écrit la sauvegarde et l'app, qui la surveille, s'affiche.
+local DOWNLOAD_URL = "https://github.com/Sc0rpi0V/forever-compagnon/releases/latest"
+StaticPopupDialogs["FOREVERCOMPAGNON_OPEN_APP"] = {
+  text = "%s",
+  button1 = "Ouvrir l'app",
+  button2 = CLOSE or "Fermer",
+  hasEditBox = 1,
+  editBoxWidth = 320,
+  OnShow = function(self, data)
+    local box = self.editBox or self.EditBox
+    if box then box:SetText(data.url); box:HighlightText(); box:SetFocus() end
+    local b1 = self.button1 or (self.GetButton1 and self:GetButton1())
+    if b1 then if data.installed then b1:Show() else b1:Hide() end end
+  end,
+  OnAccept = function(_, data)
+    -- Clic sur le bouton = action du joueur : le rechargement de l'interface est autorisé
+    ForeverCompagnonDB.openApp = { t = time(), page = data.page }
+    full("app")
+    ReloadUI()
+  end,
+  EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
+  -- Le texte du lien ne doit pas être modifié par erreur : on le remet à chaque frappe
+  EditBoxOnTextChanged = function(self, data) if data and self:GetText() ~= data.url then self:SetText(data.url); self:HighlightText() end end,
+  timeout = 0, whileDead = 1, hideOnEscape = 1, preferredIndex = 3,
+}
+function ForeverCompagnonOpenApp(page)
+  local app = ForeverCompagnonApp
+  local copy = IsMacClient and IsMacClient() and "Cmd+C" or "Ctrl+C"
+  local data, text
+  if not app then
+    data = { url = DOWNLOAD_URL, installed = false }
+    text = "L'app Forever Compagnon n'est pas encore installée sur cet ordinateur.\n\nCopie ce lien (" .. copy .. ") et colle-le dans ton navigateur pour la télécharger (Mac ou Windows)."
+  else
+    data = { url = "forevercompagnon://open/" .. (page or ""), installed = true, page = page }
+    text = "App ouverte en arrière-plan : clique sur « Ouvrir l'app ».\n\nApp fermée : copie ce lien (" .. copy .. ") et colle-le dans la barre d'adresse de ton navigateur, il la lance."
+  end
+  StaticPopup_Show("FOREVERCOMPAGNON_OPEN_APP", text, nil, data)
+end
+
 SLASH_FOREVERCOMPAGNON1 = "/fc"
 SlashCmdList.FOREVERCOMPAGNON = function(msg)
   msg = (msg or ""):lower()
@@ -519,12 +563,7 @@ SlashCmdList.FOREVERCOMPAGNON = function(msg)
   -- puis on recharge l'interface pour que WoW écrive la sauvegarde ; l'app, qui tourne en arrière-plan, la voit et s'affiche.
   local page = msg:match("^app%s*(.*)$")
   if page then
-    ForeverCompagnonDB.openApp = { t = time(), page = page ~= "" and page or nil }
-    full("app")
-    -- ReloadUI n'est autorisé que dans la foulée d'une action du joueur (la commande elle-même), pas après un délai
-    if not pcall(ReloadUI) then
-      print("|cffd9a94eForever Compagnon|r : tape /reload pour ouvrir l'app.")
-    end
+    ForeverCompagnonOpenApp(page ~= "" and page or nil)
     return
   end
   if msg == "live off" then
