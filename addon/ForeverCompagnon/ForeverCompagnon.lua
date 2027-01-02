@@ -515,6 +515,16 @@ SlashCmdList.FOREVERCOMPAGNON = function(msg)
     print("|cffd9a94eForever Compagnon|r : commission HV à " .. pct .. " %.")
     return
   end
+  -- Ouvrir l'app sur l'ordinateur : un addon ne peut rien lancer lui-même. On note la demande (avec la page voulue)
+  -- puis on recharge l'interface pour que WoW écrive la sauvegarde ; l'app, qui tourne en arrière-plan, la voit et s'affiche.
+  local page = msg:match("^app%s*(.*)$")
+  if page then
+    ForeverCompagnonDB.openApp = { t = time(), page = page ~= "" and page or nil }
+    full("app")
+    print("|cffd9a94eForever Compagnon|r : ouverture de l'app… (l'interface se recharge pour la prévenir)")
+    C_Timer.After(0.5, ReloadUI)
+    return
+  end
   if msg == "live off" then
     ForeverCompagnonDB.liveOff = true
     if LoggingChat then LoggingChat(false) end
@@ -540,4 +550,5 @@ SlashCmdList.FOREVERCOMPAGNON = function(msg)
   print("Astuce : ouvre ton métier une fois pour exporter tes recettes, et ta banque pour son contenu.")
   print("Rentabilité de tes crafts : /fc craft (ou le bouton « Rentabilité » de la fenêtre de métier).")
   print("Suivi en direct : " .. (ForeverCompagnonDB.liveOff and "coupé (/fc live on)" or "actif (/fc live off pour le couper)"))
+  print("Ouvrir l'app sur l'ordinateur : /fc app (ou /fc app equipement, metiers, direct…)")
 end

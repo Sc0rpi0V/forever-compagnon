@@ -12,7 +12,8 @@
     "start": "next start",
     "app": "npm run build && electron .",
     "app:build": "npm run build && electron-builder --mac --arm64",
-    "icon": "electron scripts/make-icon.cjs"
+    "icon": "electron scripts/make-icon.cjs",
+    "app:build:win": "npm run build && electron-builder --win --x64"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
@@ -27,18 +28,55 @@
   "build": {
     "appId": "fr.elsker.forever-compagnon",
     "productName": "Forever Compagnon",
-    "files": ["electron/**"],
+    "files": [
+      "electron/**"
+    ],
     "afterPack": "scripts/after-pack.cjs",
     "extraResources": [
-      { "from": ".next/standalone", "to": "server", "filter": ["**/*"] },
-      { "from": "addon", "to": "addon" }
+      {
+        "from": ".next/standalone",
+        "to": "server",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "addon",
+        "to": "addon"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      }
     ],
     "mac": {
       "category": "public.app-category.games",
       "icon": "build/icon.png",
-      "target": ["dir", "dmg"],
+      "target": [
+        "dir",
+        "dmg"
+      ],
       "identity": null
     },
-    "directories": { "output": "dist" }
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Forever Compagnon",
+      "createDesktopShortcut": true
+    }
   }
 }

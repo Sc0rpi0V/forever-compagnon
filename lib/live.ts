@@ -116,7 +116,29 @@ export function parseLine(t: number, text: string, p: Pat): LiveEvent | null {
 export const patternsFor = patterns;
 
 // ---------- Processus WoW ----------
+// Windows : PowerShell donne le chemin et l'heure de lancement de chaque processus (un peu lent : résultat gardé 10 s)
+let winProc: { at: number; value: { pid: number; since: number } | null } | null = null;
+function wowProcessWindows(wowDir: string) {
+  if (winProc && Date.now() - winProc.at < 10_000) return winProc.value;
+  let value: { pid: number; since: number } | null = null;
+  try {
+    const script = "Get-Process | Where-Object { $_.Path -like '*.exe' -and $_.Path -like '*\\_forever_\\*' } | "
+      + "ForEach-Object { '{0}|{1}|{2}' -f $_.Id, ([DateTimeOffset]$_.StartTime).ToUnixTimeMilliseconds(), $_.Path }";
+    const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 8000, windowsHide: true });
+    const dir = wowDir.toLowerCase();
+    for (const line of out.split(/\r?\n/)) {
+      const [pid, since, exe] = line.split("|");
+      if (!exe || !exe.toLowerCase().startsWith(dir) || /launcher|crash|voice|agent/i.test(path.basename(exe))) continue;
+      value = { pid: +pid, since: +since };
+      break;
+    }
+  } catch { /* PowerShell indisponible */ }
+  winProc = { at: Date.now(), value };
+  return value;
+}
+
 export function wowProcess(wowDir: string): { pid: number; since: number } | null {
+  if (process.platform === "win32") return wowProcessWindows(wowDir);
   try {
     const out = execFileSync("ps", ["-axo", "pid=,lstart=,command="], { encoding: "utf8", timeout: 3000 });
     for (const line of out.split("\n")) {
@@ -132,6 +154,7 @@ export function wowProcess(wowDir: string): { pid: number; since: number } | nul
 
 // Le jeu a-t-il le fichier journal ouvert ? (vérifié seulement quand le journal ne bouge plus : lsof coûte un peu)
 function logOpenBy(pid: number, file: string): boolean | null {
+  if (process.platform === "win32") return null; // pas d'équivalent simple à lsof : état inconnu
   try {
     const out = execFileSync("lsof", ["-p", String(pid), "-Fn"], { encoding: "utf8", timeout: 3000 });
     return out.includes(path.basename(file)) || /WoWCombatLog[^\n]*\.txt/.test(out);

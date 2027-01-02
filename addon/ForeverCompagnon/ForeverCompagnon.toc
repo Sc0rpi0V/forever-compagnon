@@ -2,7 +2,7 @@
 ## Title: Forever Compagnon
 ## Notes: Exporte ton personnage pour l'app Mac Forever Compagnon et classe la rentabilité de tes crafts en jeu. Commandes : /fc, /fc craft, /fc live
 ## Author: Boury Valentin
-## Version: 1.5.2
+## Version: 1.6.0
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## SavedVariables: ForeverCompagnonDB
 ## OptionalDeps: NaowhForever, Auctionator

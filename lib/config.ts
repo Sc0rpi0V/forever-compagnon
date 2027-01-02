@@ -14,7 +14,8 @@ export const DEFAULT_CONFIG: Config = {
   name: "Ddjok Scorp",
   region: "eu",
   server: "pvp",
-  wowDir: "/Applications/World of Warcraft/_forever_",
+  // Installation par défaut du jeu (Battle.net) selon le système
+  wowDir: process.platform === "win32" ? "C:\\Program Files (x86)\\World of Warcraft\\_forever_" : "/Applications/World of Warcraft/_forever_",
 };
 
 const FILE = () => path.join(DATA_DIR, "config.json");
