@@ -6,7 +6,7 @@ import type { MFItem } from "./metaforge";
 
 export type PalSlot = { key: string; label: string; inv: number[]; eq: string[]; grp: "dist" | "melee" | "armor"; n?: number };
 // Emplacements (InventoryType du jeu) -> clés de l'équipement porté
-const SLOTS: PalSlot[] = [
+export const SLOTS: PalSlot[] = [
   { key: "ranged", label: "Distance", inv: [15, 26, 25], eq: ["RANGED"], grp: "dist" },
   { key: "melee", label: "Deux mains", inv: [17], eq: ["MAIN_HAND"], grp: "melee" },
   { key: "head", label: "Tête", inv: [1], eq: ["HEAD"], grp: "armor" },
@@ -43,8 +43,8 @@ const RANGED_OK: Record<string, number[]> = { HUNTER: [2, 3, 18], WARRIOR: [2, 3
 const TWOH_OK: Record<string, number[]> = { HUNTER: [1, 6, 8, 10], WARRIOR: [1, 5, 6, 8, 10], PALADIN: [1, 5, 6, 8], SHAMAN: [1, 5, 10], DRUID: [5, 6, 10],
   ROGUE: [], PRIEST: [10], MAGE: [10], WARLOCK: [10] };
 
-type Wt = { w: Record<string, number>; dist: number; melee: number };
-function score(it: MFItem, wt: Wt, grp: PalSlot["grp"], pvp: boolean) {
+export type Wt = { w: Record<string, number>; dist: number; melee: number };
+export function score(it: MFItem, wt: Wt, grp: PalSlot["grp"], pvp: boolean) {
   const w = wt.w;
   let s = 0;
   for (const [k, v] of Object.entries(it.stats)) s += v * ((pvp && k === "sta" ? 1.5 : 0) + (w[k] ?? 0));
@@ -88,7 +88,7 @@ export type PalPick = { it: MFItem; slot: PalSlot; idx: number };
 // spec : poids issus des talents (lib/talents.ts) ; sans talents connus, profil par défaut de la classe
 export function buildPaliers(items: MFItem[], cls: string, brackets: number[], isMissing: (id: number) => boolean, spec?: Wt | null,
   profs?: Set<string> | null, level = 60) {
-  const w: Wt = spec && Object.keys(spec.w).length ? spec : { w: PVE[cls] ?? PVE.HUNTER, dist: cls === "HUNTER" ? 10 : 2, melee: cls === "HUNTER" ? 1.5 : 8 };
+  const w = weightsFor(cls, spec);
   const out: { level: number; rows: { slot: PalSlot; idx: number; pve: MFItem | null; pvp: MFItem | null }[] }[] = [];
   for (const b of brackets) {
     const cap = b === 61 ? 60 : b;
@@ -135,4 +135,9 @@ export function bonusText(it: MFItem) {
   const parts = Object.entries(it.stats).map(([k, v]) => `+${v} ${FR[k] ?? k}`);
   if (it.dps) parts.unshift(`${it.dps.toFixed(1).replace(".", ",")} DPS`);
   return parts.join(", ");
+}
+
+// Poids des caractéristiques : ceux des talents s'ils sont connus, sinon le profil par défaut de la classe
+export function weightsFor(cls: string, spec?: Wt | null): Wt {
+  return spec && Object.keys(spec.w).length ? spec : { w: PVE[cls] ?? PVE.HUNTER, dist: cls === "HUNTER" ? 10 : 2, melee: cls === "HUNTER" ? 1.5 : 8 };
 }

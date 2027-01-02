@@ -8,6 +8,7 @@ const LINKS = [
   { href: "/direct", ico: "●", label: "En direct" },
   { href: "/progression", ico: "↗", label: "Progression" },
   { href: "/equipement", ico: "⚔", label: "Équipement" },
+  { href: "/donjons", ico: "⛨", label: "Donjons et raids" },
   { href: "/metiers", ico: "✂", label: "Métiers" },
   { href: "/farm", ico: "⛏", label: "Farm & or" },
   { href: "/rentabilite", ico: "⚖", label: "Rentabilité" },

@@ -13,6 +13,7 @@ export const VIEWS: Record<string, View[]> = {
     { vue: "porte", label: "Équipement porté" }, { vue: "crafts", label: "Crafts de tes métiers" },
     { vue: "paliers", label: "Par palier de 5 niveaux" }, { vue: "fin", label: "Fin de jeu" },
   ],
+  "/donjons": [{ vue: "donjons", label: "Donjons" }, { vue: "raids", label: "Raids" }],
   "/metiers": [{ vue: "stock", label: "Cuir et peaux en stock" }, { vue: "depecage", label: "Zones de dépeçage" }],
   "/farm": [{ vue: "or", label: "Gagner de l'or" }, { vue: "leveling", label: "Leveling" }, { vue: "palier", label: "Pour ton palier" }, { vue: "quetes", label: "Quêtes en cours" }],
   "/rentabilite": [{ vue: "crafts", label: "Classement des crafts" }, { vue: "cuir", label: "Vendre ou transformer" }],

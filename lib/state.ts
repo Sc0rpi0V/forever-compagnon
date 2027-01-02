@@ -7,7 +7,8 @@ import { levelPlan, recipesNow, type PlanStep, type RecipeNow } from "./levelpla
 import { loadPrices } from "./prices";
 import { loadWago, SKILL_LINE, wagoBuilds } from "./wago";
 import { catalog, METAFORGE_URL, syncCatalog, type MFItem } from "./metaforge";
-import { bonusText, buildPaliers, effectiveReq, sourceText } from "./paliers";
+import { bonusText, buildPaliers, effectiveReq, sourceText, weightsFor } from "./paliers";
+import { instanceLoot, instances } from "./instances";
 import { specOf, tabsFromTraits } from "./talents";
 import { readAddonChar, writeCheckList, type AddonChar } from "./savedvars";
 import {
@@ -232,6 +233,31 @@ async function buildState(force: boolean) {
     }
     palierSource = "metaforge";
   }
+
+  // ---------- Donjons et raids : l'équipement à y obtenir pour ce personnage ----------
+  let dungeons: ReturnType<typeof instanceLoot> = [];
+  let instError: string | null = null;
+  if (mf.complete && mf.items.length && cls) {
+    try {
+      const inst = await instances();
+      instError = inst.error;
+      dungeons = instanceLoot({
+        list: inst.list, items: mf.items.map((it) => ({ ...it, req: effectiveReq(it, witem(it.id)?.rl) })),
+        cls, level: lv0, wt: weightsFor(cls, spec.source !== "none" ? spec : null), profs: wearProfs,
+        equipped: Object.fromEntries(Object.entries(eq).map(([k, v]) => [k, { ilvl: v.ilvl, name: v.name }])), isMissing: missing,
+      });
+    } catch (e) {
+      instError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  const instCell = (l: (typeof dungeons)[number]["loot"][number]) => ({
+    id: l.it.id, name: game[l.it.id]?.name || l.it.name, url: `${WH}item=${l.it.id}`, icon: l.it.icon ? iconUrl(l.it.icon, "medium") : null,
+    quality: l.it.q, ilvl: l.it.il, req: l.it.req, bonus: bonusText(l.it), slot: l.slot.label, boss: l.boss, gain: l.gain, upgrade: l.upgrade,
+    current: l.current, worn: wornSet.has(l.it.id), verified: !!game[l.it.id]?.name, isNew: l.it.isNew,
+  });
+  const instView = dungeons.map((d) => ({ slug: d.slug, name: d.name, kind: d.kind, zone: d.zone, min: d.min, max: d.max, bosses: d.bosses.length,
+    isNew: d.isNew, upcoming: d.upcoming, players: d.players, status: d.status, upgrades: d.upgrades, loot: d.loot.map(instCell) }));
+
   const lieu = (src: string) => {
     const q = /\(([^)]+)\)\s*$/.exec(src); // « Butin : boss (zone) » ou « Quête : … (zone) » : la zone
     if (q) return q[1];
@@ -442,6 +468,7 @@ async function buildState(force: boolean) {
       verified: !!game[x.id]?.name, missing: missing(x.id) })),
     guides: G.GUIDES,
     itemCheck: { proposed: proposed.size, verified: verifiedCount, missing: missingCount, pending: checkPending, addon: ad?.source === "addon" },
+    instances: { list: instView, error: instError, loading: !mf.complete },
     spec: { source: spec.source, label: spec.label, main: spec.main, trees: spec.trees, addonAt: ad?.talents ? ad.updated * 1000 : null, wear: wearProfs ? [...wearProfs] : null },
     paliersSource: { kind: palierSource, url: METAFORGE_URL, pages: mf.pages, have: mf.have, syncing: mf.syncing, error: mf.error, items: mf.items.length },
     game: { build: w?.build ?? null, date: w?.date ?? null, builds: (await wagoBuilds()).value ?? [], items: w ? Object.keys(w.items).length : 0, recipes: w?.recipes.length ?? 0 },
